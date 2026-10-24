@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import copy
 import json
 import os
 import subprocess
@@ -8,6 +9,7 @@ import math
 import shutil
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import ipaddress
@@ -18,6 +20,13 @@ from urllib.parse import parse_qs, urlsplit
 CONFIG_PATH = "/etc/proxmox-sensors/sidecar.conf"
 SIDECAR_VERSION = "1.0.0"
 SIDECAR_CAPABILITIES = ("smart-disk", "smart-extended")
+
+# defaults for the optional SMART_* settings in sidecar.conf, see load_smart_settings()
+SMART_CACHE_SECONDS = 300
+SMART_BACKGROUND_REFRESH = False
+SMART_STANDBY_PROTECT = True
+SMART_FORCE_READ_HOURS = 0
+SMART_SCAN_WORKERS = 2
 
 
 def load_allowed_ips():
@@ -43,6 +52,51 @@ def load_allowed_ips():
         raise RuntimeError("ALLOWED_IPS is missing or empty")
 
     return frozenset(allowed)
+
+
+def load_smart_settings():
+    """Apply the optional SMART_* settings from the sidecar config.
+
+    A bad value is logged and the default is kept, so a typo doesn't stop the service.
+    """
+    global SMART_CACHE_SECONDS, SMART_BACKGROUND_REFRESH, SMART_STANDBY_PROTECT
+    global SMART_FORCE_READ_HOURS, SMART_SCAN_WORKERS
+
+    found = {}
+    with open(CONFIG_PATH, "r", encoding="utf-8") as config_file:
+        for raw_line in config_file:
+            line = raw_line.strip()
+            if line.startswith("SMART_") and "=" in line:
+                key, value = line.split("=", 1)
+                found[key.strip()] = value.strip().strip("\"'")
+
+    def number(key, default, low, high):
+        if key not in found:
+            return default
+        try:
+            value = int(found[key])
+        except ValueError:
+            value = None
+        if value is None or not low <= value <= high:
+            print(f"Ignoring {key}={found[key]}: expected a number from {low} to {high}")
+            return default
+        return value
+
+    def switch(key, default):
+        value = found.get(key, "").lower()
+        if value in ("on", "yes", "true", "1"):
+            return True
+        if value in ("off", "no", "false", "0"):
+            return False
+        if key in found:
+            print(f"Ignoring {key}={found[key]}: expected on or off")
+        return default
+
+    SMART_CACHE_SECONDS = number("SMART_CACHE_SECONDS", SMART_CACHE_SECONDS, 0, 86400)
+    SMART_BACKGROUND_REFRESH = switch("SMART_BACKGROUND_REFRESH", SMART_BACKGROUND_REFRESH)
+    SMART_STANDBY_PROTECT = switch("SMART_STANDBY_PROTECT", SMART_STANDBY_PROTECT)
+    SMART_FORCE_READ_HOURS = number("SMART_FORCE_READ_HOURS", SMART_FORCE_READ_HOURS, 0, 8760)
+    SMART_SCAN_WORKERS = number("SMART_SCAN_WORKERS", SMART_SCAN_WORKERS, 1, 8)
 
 
 ALLOWED_IPS = None
@@ -160,6 +214,238 @@ def _cached_hba_temps():
         return dict(_hba_temps)
 
 
+STANDBY = object()
+_scan_listing = None
+_scan_devices = []
+
+
+def _standby_args():
+    # no ",5" like /smart-disk uses: disks that can't report a power state still get read
+    return ["-n", "standby,3"] if SMART_STANDBY_PROTECT else []
+
+
+def _smart_devices():
+    """(path, type) for every disk smartctl finds."""
+    global _scan_listing, _scan_devices
+    # --scan-open talks to each disk to guess its type, which can spin up sleeping ones.
+    # plain --scan doesn't, so only redo the open when that list changes
+    listing = None
+    if SMART_STANDBY_PROTECT:
+        listing = subprocess.run(
+            ["smartctl", "--scan"], capture_output=True, text=True, timeout=20
+        ).stdout
+        if listing == _scan_listing:
+            return list(_scan_devices)
+
+    result = subprocess.run(
+        ["smartctl", "--scan-open"], capture_output=True, text=True, timeout=20
+    )
+    devices = []
+    if result.returncode == 0:
+        for line in result.stdout.strip().split("\n"):
+            if line and not line.startswith("#"):
+                parts = line.split()
+                if len(parts) >= 3:
+                    devices.append((parts[0], parts[2]))
+    if listing is not None and devices:
+        _scan_listing, _scan_devices = listing, devices
+    return devices
+
+
+def _read_disk(device, device_type, protect, timeout=10):
+    """Parsed SMART data for one disk, STANDBY if it was asleep and left alone, or None."""
+    standby = _standby_args() if protect else []
+    try:
+        if device_type == "scsi":
+            base_cmd = ["smartctl", *standby, "-a", "-d", "scsi"]
+        elif device_type == "nvme":
+            base_cmd = ["smartctl", *standby, "-a", "-d", "nvme"]
+        else:
+            base_cmd = ["smartctl", *standby, "-a", "-d", "sat"]
+
+        cmd_json = base_cmd + ["-j", device]
+        result = subprocess.run(
+            cmd_json, capture_output=True, text=True, timeout=timeout
+        )
+        if protect and result.returncode == 3:
+            return STANDBY
+
+        try:
+            disk_info = json.loads(result.stdout)
+        except (ValueError, TypeError):
+            disk_info = None
+        if isinstance(disk_info, dict) and any(
+            key in disk_info for key in (
+                "serial_number", "model_name", "smart_status",
+                "ata_smart_attributes", "nvme_smart_health_information_log",
+                "scsi_grown_defect_list", "scsi_error_counter_log",
+            )
+        ):
+            return Handler._parse_smart_info(disk_info, result.returncode)
+
+        cmd_info = ["smartctl", *standby, "-i", device]
+        result_info = subprocess.run(
+            cmd_info, capture_output=True, text=True, timeout=timeout
+        )
+        if protect and result_info.returncode == 3:
+            return STANDBY
+        if result_info.stdout.strip() and not result_info.returncode & 3:
+            return Handler._parse_basic_info_text(result_info.stdout, result.returncode)
+
+    except (OSError, subprocess.TimeoutExpired, TypeError, ValueError):
+        pass
+
+    return None
+
+
+def scan_smart(previous, started_at):
+    """Read every disk. previous is the last good scan, kept for disks that are asleep."""
+    smart_data = {}
+    now = time.time()
+
+    def read(device):
+        path, device_type = device
+        record = previous.get(path.replace("/dev/", ""))
+        last_read = (record or {}).get("last_read") or started_at
+        force = SMART_FORCE_READ_HOURS and now - last_read >= SMART_FORCE_READ_HOURS * 3600
+        return _read_disk(path, device_type, SMART_STANDBY_PROTECT and not force), time.time()
+
+    try:
+        devices = _smart_devices()
+        with ThreadPoolExecutor(max_workers=SMART_SCAN_WORKERS) as pool:
+            infos = list(pool.map(read, devices))
+
+        for (device, device_type), (disk_info, read_at) in zip(devices, infos):
+            device_key = device.replace("/dev/", "")
+
+            if disk_info is STANDBY:
+                disk_info = dict(previous.get(device_key) or {
+                    "model": "Unknown",
+                    "smart_available": False,
+                    "smart_passed": None,
+                    "device_type": device_type,
+                    "path": device,
+                    "last_read": None,
+                })
+                disk_info["standby"] = True
+                smart_data[device_key] = disk_info
+            elif disk_info:
+                disk_info["standby"] = False
+                disk_info["last_read"] = read_at
+                smart_data[device_key] = disk_info
+            else:
+                smart_data[device_key] = {
+                    "model": "Device (no SMART)",
+                    "smart_available": False,
+                    "device_type": device_type,
+                    "path": device,
+                }
+
+        if not smart_data:
+            basic_checks = [
+                ("/dev/sda", "sat"),
+                ("/dev/nvme0", "nvme"),
+            ]
+
+            for device, dev_type in basic_checks:
+                device_key = device.replace("/dev/", "")
+                info = _read_disk(device, dev_type, SMART_STANDBY_PROTECT, timeout=5)
+                if isinstance(info, dict):
+                    smart_data[device_key] = info
+
+        return smart_data
+
+    except Exception as e:
+        return {"error": f"Scan failed: {str(e)}"}
+
+
+class SmartCache:
+    """One shared SMART scan for /smart, /smart-extended and /health."""
+
+    # stays under the integration's 15s timeout for /smart
+    COLD_WAIT_SECONDS = 10
+
+    def __init__(self, scan):
+        self._scan = scan
+        self._lock = threading.Lock()
+        self._data = None
+        self._scanned_at = 0.0
+        self._failed_at = None
+        self._running = None
+        self._started_at = time.time()
+
+    def get(self):
+        with self._lock:
+            age = time.monotonic() - self._scanned_at
+            data = self._data
+            if data is not None and age < SMART_CACHE_SECONDS:
+                # the background loop already keeps it fresh, don't add scans on top
+                if age >= SMART_CACHE_SECONDS / 2 and not SMART_BACKGROUND_REFRESH:
+                    self._start_scan()
+                return self._copy(data)
+            usable = data is not None and age < 3 * SMART_CACHE_SECONDS
+            asked_at = time.monotonic()
+            done = self._start_scan()
+
+        # SMART_CACHE_SECONDS=0 means always scan live, however long it takes
+        if done:
+            done.wait(None if SMART_CACHE_SECONDS == 0 else self.COLD_WAIT_SECONDS)
+        with self._lock:
+            if self._data is not None and self._scanned_at >= asked_at:
+                return self._copy(self._data)
+        if usable:
+            return self._copy(data)
+        if done and not done.is_set():
+            return {"error": "SMART scan in progress, try again shortly"}
+        return {"error": "SMART scan failed, will retry"}
+
+    def run_forever(self):
+        while True:
+            with self._lock:
+                done = self._start_scan()
+            if done:
+                done.wait()
+            time.sleep(SMART_CACHE_SECONDS)
+
+    def _start_scan(self):
+        # caller holds the lock. joins a running scan instead of starting a second one
+        if self._running:
+            return self._running
+        if (self._failed_at is not None and SMART_CACHE_SECONDS
+                and time.monotonic() - self._failed_at < SMART_CACHE_SECONDS):
+            return None
+        self._running = threading.Event()
+        threading.Thread(target=self._run_scan, args=(self._running,), daemon=True).start()
+        return self._running
+
+    def _run_scan(self, done):
+        with self._lock:
+            previous = self._data or {}
+        try:
+            data = self._scan(previous, self._started_at)
+        except Exception:
+            data = None
+        with self._lock:
+            if isinstance(data, dict) and "error" not in data:
+                self._data = data
+                self._scanned_at = time.monotonic()
+                self._failed_at = None
+            else:
+                self._failed_at = time.monotonic()
+            self._running = None
+        done.set()
+
+    @staticmethod
+    def _copy(data):
+        # deep copy because /smart-extended adds keys to it
+        data = copy.deepcopy(data)
+        now = time.time()
+        for record in data.values():
+            if isinstance(record, dict) and record.get("last_read"):
+                record["data_age_seconds"] = int(now - record["last_read"])
+        return data
+
+
 class Handler(BaseHTTPRequestHandler):
     def _client_is_allowed(self):
         return self.client_address[0] in ALLOWED_IPS
@@ -220,7 +506,7 @@ class Handler(BaseHTTPRequestHandler):
     def _handle_smart(self):
         """Handle SMART data - optimized version."""
         try:
-            smart_data = self._get_smart_data_fast()
+            smart_data = SMART_CACHE.get()
             self._send_json_response(json.dumps(smart_data))
         except Exception as e:
             self._send_error_response(f"Error getting SMART data: {e}")
@@ -533,64 +819,13 @@ class Handler(BaseHTTPRequestHandler):
             payload["ksmtuned_error"] = "ksmtuned status is unavailable"
         self._send_json_response(json.dumps(payload))
 
-    def _get_smart_data_fast(self):
-        """Universal SMART data collection for all disks."""
-        smart_data = {}
-
-        try:
-            scan_cmd = ["smartctl", "--scan-open"]
-            result = subprocess.run(
-                scan_cmd, capture_output=True, text=True, timeout=20
-            )
-
-            if result.returncode == 0 and result.stdout.strip():
-                lines = result.stdout.strip().split("\n")
-
-                for line in lines:
-                    if line and not line.startswith("#"):
-                        parts = line.split()
-                        if len(parts) >= 3:
-                            device = parts[0]
-                            device_type = parts[2]
-                            device_key = device.replace("/dev/", "")
-
-                            disk_info = self._get_disk_info_safe(
-                                device, device_type, timeout=10
-                            )
-
-                            if disk_info:
-                                smart_data[device_key] = disk_info
-                            else:
-                                smart_data[device_key] = {
-                                    "model": "Device (no SMART)",
-                                    "smart_available": False,
-                                    "device_type": device_type,
-                                    "path": device,
-                                }
-
-            if not smart_data:
-                basic_checks = [
-                    ("/dev/sda", "sat"),
-                    ("/dev/nvme0", "nvme"),
-                ]
-
-                for device, dev_type in basic_checks:
-                    device_key = device.replace("/dev/", "")
-                    info = self._get_disk_info_safe(device, dev_type, timeout=5)
-                    if info:
-                        smart_data[device_key] = info
-
-            return smart_data
-
-        except Exception as e:
-            return {"error": f"Scan failed: {str(e)}"}
-
     def _get_smart_data_extended(self):
         """Get extended SMART data with retry logic."""
-        smart_data = self._get_smart_data_fast()
+        smart_data = SMART_CACHE.get()
 
         for disk_key in list(smart_data.keys()):
-            if isinstance(smart_data[disk_key], dict) and smart_data[disk_key].get("smart_available"):
+            disk = smart_data[disk_key]
+            if isinstance(disk, dict) and disk.get("smart_available") and not disk.get("standby"):
                 detailed = self._get_detailed_smart_attributes(f"/dev/{disk_key}")
                 if detailed:
                     for field, value in detailed.items():
@@ -599,46 +834,8 @@ class Handler(BaseHTTPRequestHandler):
 
         return smart_data
 
-    def _get_disk_info_safe(self, device, device_type, timeout=10):
-        try:
-            if device_type == "scsi":
-                base_cmd = ["smartctl", "-a", "-d", "scsi"]
-            elif device_type == "nvme":
-                base_cmd = ["smartctl", "-a", "-d", "nvme"]
-            else:
-                base_cmd = ["smartctl", "-a", "-d", "sat"]
-
-            cmd_json = base_cmd + ["-j", device]
-            result = subprocess.run(
-                cmd_json, capture_output=True, text=True, timeout=timeout
-            )
-
-            try:
-                disk_info = json.loads(result.stdout)
-            except (ValueError, TypeError):
-                disk_info = None
-            if isinstance(disk_info, dict) and any(
-                key in disk_info for key in (
-                    "serial_number", "model_name", "smart_status",
-                    "ata_smart_attributes", "nvme_smart_health_information_log",
-                    "scsi_grown_defect_list", "scsi_error_counter_log",
-                )
-            ):
-                return self._parse_smart_info(disk_info, result.returncode)
-
-            cmd_info = ["smartctl", "-i", device]
-            result_info = subprocess.run(
-                cmd_info, capture_output=True, text=True, timeout=timeout
-            )
-            if result_info.stdout.strip() and not result_info.returncode & 3:
-                return self._parse_basic_info_text(result_info.stdout, result.returncode)
-
-        except (OSError, subprocess.TimeoutExpired, TypeError, ValueError):
-            pass
-
-        return None
-
-    def _parse_smart_info(self, disk_info, returncode):
+    @staticmethod
+    def _parse_smart_info(disk_info, returncode):
         smart_status = disk_info.get("smart_status")
         smart_status = smart_status if isinstance(smart_status, dict) else {}
         device = disk_info.get("device")
@@ -848,8 +1045,8 @@ class Handler(BaseHTTPRequestHandler):
                             parsed[field] = value
 
         if device_type == "scsi":
-            parsed["wwn"] = self._smart_wwn(disk_info)
-            self._apply_scsi_counters(disk_info, parsed)
+            parsed["wwn"] = Handler._smart_wwn(disk_info)
+            Handler._apply_scsi_counters(disk_info, parsed)
         return parsed
 
     @staticmethod
@@ -903,7 +1100,8 @@ class Handler(BaseHTTPRequestHandler):
             if seen:
                 parsed["uncorrectable_errors"] = total
 
-    def _parse_basic_info_text(self, text_output, returncode):
+    @staticmethod
+    def _parse_basic_info_text(text_output, returncode):
         parsed = {
             "model": "Unknown",
             "smart_available": False,
@@ -937,7 +1135,7 @@ class Handler(BaseHTTPRequestHandler):
         detailed = {}
 
         try:
-            cmd_check = ["smartctl", "-i", device]
+            cmd_check = ["smartctl", *_standby_args(), "-i", device]
             result_check = subprocess.run(
                 cmd_check, capture_output=True, text=True, timeout=5
             )
@@ -952,7 +1150,7 @@ class Handler(BaseHTTPRequestHandler):
                 device_type = "ata"
 
             if device_type == "nvme":
-                cmd = ["smartctl", "-x", device]
+                cmd = ["smartctl", *_standby_args(), "-x", device]
                 result = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
 
                 if not result.returncode & 3:
@@ -1057,7 +1255,7 @@ class Handler(BaseHTTPRequestHandler):
                                 detailed["critical_temp_time"] = int(match.group(1))
 
             else:
-                cmd = ["smartctl", "-A", device]
+                cmd = ["smartctl", *_standby_args(), "-A", device]
                 result = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
 
                 if not result.returncode & 3:
@@ -1099,7 +1297,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _get_disk_health_summary(self):
         try:
-            smart_data = self._get_smart_data_fast()
+            smart_data = SMART_CACHE.get()
             if not isinstance(smart_data, dict) or "error" in smart_data:
                 raise ValueError("SMART scan unavailable")
             working = 0
@@ -1140,16 +1338,25 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
+SMART_CACHE = SmartCache(scan_smart)
+
+
 def main():
     global ALLOWED_IPS
     if sys.argv[1:] == ["--version"]:
         print(SIDECAR_VERSION)
         return
     ALLOWED_IPS = load_allowed_ips()
+    load_smart_settings()
     port = 9000
+    if SMART_BACKGROUND_REFRESH and SMART_CACHE_SECONDS:
+        threading.Thread(target=SMART_CACHE.run_forever, daemon=True).start()
     server = ThreadingHTTPServer(("0.0.0.0", port), Handler)
     print(f"PVE Sensors API {SIDECAR_VERSION} started on port {port}")
     print(f"Allowed client IPs: {', '.join(sorted(ALLOWED_IPS))}")
+    print(f"SMART cache: {SMART_CACHE_SECONDS}s, background refresh: {SMART_BACKGROUND_REFRESH}, "
+          f"standby protect: {SMART_STANDBY_PROTECT}, force read hours: {SMART_FORCE_READ_HOURS}, "
+          f"scan workers: {SMART_SCAN_WORKERS}")
     print("Endpoints:")
     print("  GET /sensors         - lm-sensors data")
     print("  GET /smart           - Basic SMART data (fast)")
@@ -1159,6 +1366,8 @@ def main():
     print("  GET /health          - System health status")
     print("  GET /mounts          - Disk mount status")
     print("  GET /ksm             - KSM status and counters")
+    # no tty under systemd, so stdout is block-buffered and none of this reaches the journal otherwise
+    sys.stdout.flush()
     server.serve_forever()
 
 
