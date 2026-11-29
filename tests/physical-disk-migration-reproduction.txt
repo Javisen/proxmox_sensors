@@ -1,0 +1,39 @@
+Physical disk migration with a restored state and an exact Recorder match
+
+Use a disposable Home Assistant environment with Python 3.14, Home Assistant
+Core 2026.11.3 and a local SQLite Recorder. No credentials or live Proxmox
+instance are required for the automated fixture.
+
+Manual scenario
+
+1. In a test instance with the legacy integration, record a numeric
+   disk-capacity measurement containing a synthetic Serial. Keep the
+   existing Registry entry and Recorder database.
+2. Start 5.2.3 with the device inventory bridge returning one confirmed
+   disk whose synthetic Serial matches the recorded one. Before the legacy
+   entity is live, let Home Assistant restore its unavailable state without
+   Serial.
+3. On the original 5.2.3 code the migration logs
+   "Legacy disk serial cannot be proved" and no capacity sensor is added.
+4. Apply the candidate and repeat with a fresh copy of the original test
+   data. The existing entity ID should resume reporting and retain its
+   history. Repeat with a conflicting serial or unavailable Recorder.
+   Migration should defer without changing the physical disk registry.
+
+Focused automated scenario
+
+Start in the integration repository with the candidate changes applied.
+
+Install Home Assistant Core 2026.11.3 and the Python test dependencies into
+a Python 3.14 virtual environment:
+
+  python -m pip install 'homeassistant==2026.11.3' pytest pytest-asyncio proxmoxer requests
+
+Run the full integration test file:
+
+  python -m pytest -o asyncio_default_fixture_loop_scope=function -q tests/test_physical_disk_migration.py
+
+For the focused positive fixture, select
+test_sensor_setup_recovers_from_real_recorder_and_preserves_history.
+The fixture uses an actual Home Assistant state registry and SQLite Recorder
+with synthetic disk data.

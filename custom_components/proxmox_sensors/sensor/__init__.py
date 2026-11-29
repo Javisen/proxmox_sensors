@@ -99,7 +99,7 @@ from .hardware import ProxmoxHardwareSensor, detect_sensor_type, hba_roc_name
 
 # Physical Disks
 from .disks import ProxmoxDiskSensor, ProxmoxDiskSmartSensor
-from ..logic.physical_registry import reconcile_physical_registry
+from ..logic.physical_registry import async_reconcile_physical_registry
 from ..logic.physical_disk_metrics import (
     owned_percentage_row, percentage_used_available, percentage_used_obsolete,
 )
@@ -1008,7 +1008,7 @@ async def async_setup_entry(
         node_device = device_registry.async_get_device_by_identifier(
             (DOMAIN, node_identifier), config_entry_id=entry.entry_id
         )
-        physical_disk_ids, protected_physical_devices = reconcile_physical_registry(
+        physical_disk_ids, protected_physical_devices = await async_reconcile_physical_registry(
             hass, entry, coordinator, node, enable_physical_disks
         )
         hass.data[DOMAIN][entry.entry_id]["physical_disk_ids"] = physical_disk_ids

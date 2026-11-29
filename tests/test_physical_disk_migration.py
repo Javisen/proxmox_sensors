@@ -1,0 +1,634 @@
+"""Physical disk migration against real Home Assistant registries and SQLite."""
+
+import asyncio
+from dataclasses import dataclass
+from datetime import timedelta
+from types import MappingProxyType, SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+import pytest_asyncio
+from homeassistant import config_entries, loader
+from homeassistant.components import recorder
+from homeassistant.components.recorder.db_schema import (
+    StateAttributes,
+    States,
+    StatesMeta,
+)
+from homeassistant.components.recorder.history import get_last_state_changes
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import recorder as recorder_helper
+from homeassistant.util.dt import utcnow
+
+from custom_components.proxmox_sensors.const import DOMAIN
+from custom_components.proxmox_sensors.logic import physical_disk_history
+from custom_components.proxmox_sensors.logic.physical_disks import (
+    BINDINGS_KEY,
+    capacity_unique_id,
+    legacy_capacity_unique_id,
+    plan_disks,
+)
+from custom_components.proxmox_sensors.logic.physical_registry import (
+    async_reconcile_physical_registry,
+)
+from custom_components.proxmox_sensors.logic.pve_local_identity import (
+    disks_group_identifier,
+    pve_local_identity_context,
+)
+from custom_components.proxmox_sensors.sensor import async_setup_entry
+from custom_components.proxmox_sensors.sensor.disks import ProxmoxDiskSensor
+
+NODE = "pve"
+PATH = "/dev/sda"
+SERIAL = "fixture-disk-A"
+DISK = {"serial": SERIAL, "type": "ssd", "model": "Fixture SSD", "size": 128035676160}
+
+
+@pytest_asyncio.fixture
+async def hass(tmp_path):
+    hass = HomeAssistant(str(tmp_path))
+    hass.config_entries = config_entries.ConfigEntries(hass, {})
+    hass.config_entries._initialized.set()
+    loader.async_setup(hass)
+    hass.config.skip_pip = True
+    dr.async_setup(hass)
+    await dr.async_load(hass, load_empty=True)
+    await er.async_load(hass, load_empty=True)
+    yield hass
+    await hass.async_stop(force=True)
+    recorder_helper.get_instance.cache_clear()
+
+
+async def start_recorder(hass, *, start_hass=True, **settings):
+    recorder_helper.async_initialize_recorder(hass)
+    assert await asyncio.wait_for(
+        recorder.async_setup(hass, recorder.CONFIG_SCHEMA({"recorder": settings})),
+        5,
+    )
+    instance = recorder.get_instance(hass)
+    if start_hass:
+        await hass.async_start()
+        await asyncio.wait_for(instance.async_recorder_ready.wait(), 5)
+    return instance
+
+
+def add_entry(hass, *, identity=True):
+    identity_data = (
+        {
+            "pve_local_identity_version": 1,
+            "pve_identity_id": "5ba7faf9-603d-40e2-9922-93dbc9d043b8",
+        }
+        if identity
+        else {}
+    )
+    entry = config_entries.ConfigEntry(
+        data={
+            **identity_data,
+            "node": NODE,
+            "enable_lm_sensors": False,
+            "enable_storage_list": False,
+            "enable_nodes_list": False,
+            "enable_backup_progress": False,
+        },
+        discovery_keys=MappingProxyType({}),
+        domain=DOMAIN,
+        minor_version=1,
+        options={},
+        source=config_entries.SOURCE_USER,
+        subentries_data=(),
+        title="Test PVE",
+        unique_id=None,
+        version=1,
+    )
+    hass.config_entries._entries[entry.entry_id] = entry
+    return entry
+
+
+@dataclass
+class Scenario:
+    hass: HomeAssistant
+    entry: config_entries.ConfigEntry
+    coordinator: SimpleNamespace
+    registry: er.EntityRegistry
+    devices: dr.DeviceRegistry
+    group_id: str
+
+    def legacy(self, path=PATH, *, device_id=None, disabled_by=None):
+        context = pve_local_identity_context(self.entry)
+        row = self.registry.async_get_or_create(
+            "sensor",
+            DOMAIN,
+            legacy_capacity_unique_id(context, "default", NODE, path),
+            suggested_object_id=f"legacy_{path.rsplit('/', 1)[-1]}",
+            config_entry=self.entry,
+            device_id=device_id or self.group_id,
+            disabled_by=disabled_by,
+        )
+        return self.registry.async_update_entity(row.entity_id, name="My capacity")
+
+    def record(self, row, serial=SERIAL):
+        self.hass.states.async_set(row.entity_id, "119.24", {"Serial": serial})
+
+    def restore(self, row):
+        row.write_unavailable_state(self.hass)
+
+    async def reconcile(self):
+        return await async_reconcile_physical_registry(
+            self.hass,
+            self.entry,
+            self.coordinator,
+            NODE,
+            True,
+        )
+
+    def snapshot(self):
+        return (
+            tuple(self.registry.entities.values()),
+            tuple(dr.async_entries_for_config_entry(self.devices, self.entry.entry_id)),
+            self.entry.data,
+        )
+
+    async def assert_deferred(self, reason, caplog):
+        before = self.snapshot()
+        identities, _ = await self.reconcile()
+        assert identities == {}
+        assert self.snapshot() == before
+        assert reason in caplog.text
+
+
+@pytest.fixture
+def scenario(hass, request):
+    entry = add_entry(hass, identity=getattr(request, "param", True))
+    devices = dr.async_get(hass)
+    group = devices.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={
+            (DOMAIN, disks_group_identifier(pve_local_identity_context(entry), NODE))
+        },
+        name="2. Disks",
+    )
+    data = {
+        "_cleanup_confirmed": {"node_disks": True},
+        "disks": {PATH: dict(DISK)},
+        "node": {"cpu": 0.1},
+    }
+    coordinator = SimpleNamespace(
+        hass=hass,
+        config_entry=entry,
+        data=data,
+        last_update_success=True,
+        async_add_listener=Mock(return_value=lambda: None),
+    )
+    hass.data[DOMAIN] = {entry.entry_id: {"coordinator": coordinator}}
+    return Scenario(hass, entry, coordinator, er.async_get(hass), devices, group.id)
+
+
+@pytest.mark.asyncio
+async def test_runtime_migrates_and_second_setup_is_idempotent(scenario):
+    row = scenario.legacy()
+    scenario.record(row)
+    ids, _ = await scenario.reconcile()
+    updated = scenario.registry.async_get(row.entity_id)
+    assert updated.unique_id == capacity_unique_id(ids[PATH])
+    assert (updated.id, updated.name, updated.config_entry_id) == (
+        row.id,
+        row.name,
+        row.config_entry_id,
+    )
+    after = scenario.snapshot()
+    assert (await scenario.reconcile())[0] == ids
+    assert scenario.snapshot() == after
+
+    # V2 follows hardware through a path change, with the same registry row.
+    scenario.coordinator.data["disks"]["/dev/sdb"] = scenario.coordinator.data[
+        "disks"
+    ].pop(PATH)
+    assert (await scenario.reconcile())[0] == {"/dev/sdb": ids[PATH]}
+    assert scenario.registry.async_get(row.entity_id).id == row.id
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "scenario", [True, False], indirect=True, ids=["uuid", "legacy-ulid"]
+)
+async def test_sensor_setup_recovers_from_real_recorder_and_preserves_history(scenario):
+    instance = await start_recorder(scenario.hass)
+    row = scenario.legacy()
+    scenario.record(row)
+    scenario.hass.states.async_set(row.entity_id, "unavailable")
+    scenario.restore(row)
+
+    data = scenario.coordinator.data
+    scope = (
+        pve_local_identity_context(scenario.entry).identity_id
+        or scenario.entry.entry_id
+    )
+    data["physical_disk_ids"], _ = plan_disks(scope, data["disks"], {})
+    entities = []
+    await async_setup_entry(scenario.hass, scenario.entry, entities.extend)
+    capacity_entities = [
+        entity for entity in entities if type(entity) is ProxmoxDiskSensor
+    ]
+    assert len(capacity_entities) == 1
+    capacity = capacity_entities[0]
+    assert capacity.native_value == 119.24
+    assert capacity.extra_state_attributes["Serial"] == SERIAL
+    assert scenario.registry.async_get(row.entity_id).unique_id == capacity.unique_id
+    assert scenario.registry.async_get(row.entity_id).name == row.name
+
+    history = await instance.async_add_executor_job(
+        get_last_state_changes,
+        scenario.hass,
+        3,
+        row.entity_id,
+    )
+    assert any(
+        state.state == "119.24" and state.attributes["Serial"] == SERIAL
+        for state in history[row.entity_id]
+    )
+
+    # Compare the normal PVE sensor setup with physical disks enabled and disabled.
+    other_sensors = [
+        (type(entity), entity.unique_id)
+        for entity in entities
+        if not isinstance(entity, ProxmoxDiskSensor)
+    ]
+    assert any(
+        sensor_type.__name__ == "ProxmoxSidecarStatusSensor"
+        for sensor_type, _ in other_sensors
+    )
+    assert any("cpu" in unique_id.lower() for _, unique_id in other_sensors)
+    scenario.hass.config_entries.async_update_entry(
+        scenario.entry,
+        options={"enable_physical_disks": False},
+    )
+    entities.clear()
+    await async_setup_entry(scenario.hass, scenario.entry, entities.extend)
+    assert [(type(entity), entity.unique_id) for entity in entities] == other_sensors
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["missing", "disabled", "excluded", "empty", "error"])
+async def test_recorder_missing_or_unusable(scenario, mode, caplog, monkeypatch):
+    if mode != "missing":
+        settings = {"exclude": {"domains": ["sensor"]}} if mode == "excluded" else {}
+        instance = await start_recorder(scenario.hass, **settings)
+        if mode == "disabled":
+            instance.set_enable(False)
+        if mode == "error":
+            monkeypatch.setattr(
+                physical_disk_history, "_read_serials", Mock(side_effect=OSError)
+            )
+    scenario.restore(scenario.legacy())
+    reason = "cannot be proved" if mode == "empty" else "Recorder is unavailable"
+    await scenario.assert_deferred(reason, caplog)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("observations", "reason"),
+    [
+        ([SERIAL, "fixture-disk-B"], "conflicting serials"),
+        (["fixture-disk-B", SERIAL], "conflicting serials"),
+        ([SERIAL, None], "Latest legacy disk observation lacks a serial"),
+        (["fixture-disk-B"], "cannot be proved"),
+    ],
+)
+async def test_history_conflicts_or_disk_replacement(
+    scenario, observations, reason, caplog
+):
+    await start_recorder(scenario.hass)
+    row = scenario.legacy()
+    for serial in observations:
+        scenario.record(row, serial)
+    scenario.restore(row)
+    await scenario.assert_deferred(reason, caplog)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "case",
+    ["legacy_path", "serial", "wwn", "unconfirmed", "device", "target", "target_owner"],
+)
+async def test_inventory_and_registry_conflicts(scenario, case, caplog):
+    data = scenario.coordinator.data
+    options = {}
+    if case == "legacy_path":
+        data["disks"]["/dev/sdb"] = data["disks"].pop(PATH)
+        reason = "no unique inventory path"
+    elif case == "serial":
+        data["disks"]["/dev/sdb"] = dict(DISK)
+        reason = "Duplicate disk serial"
+    elif case == "wwn":
+        data["disks"][PATH]["wwn"] = "0x5000000000000001"
+        data["disks"]["/dev/sdb"] = {"wwn": data["disks"][PATH]["wwn"]}
+        reason = "Shared disk WWN lacks a unique serial"
+    elif case == "unconfirmed":
+        data["_cleanup_confirmed"]["node_disks"] = False
+        reason = "inventory is unconfirmed"
+    elif case == "device":
+        other = scenario.devices.async_get_or_create(
+            config_entry_id=scenario.entry.entry_id,
+            identifiers={(DOMAIN, "another_device")},
+        )
+        options["device_id"] = other.id
+        reason = "belongs to another device"
+    else:
+        ids, _ = plan_disks(
+            pve_local_identity_context(scenario.entry).identity_id, data["disks"], {}
+        )
+        owner = add_entry(scenario.hass) if case == "target_owner" else scenario.entry
+        scenario.registry.async_get_or_create(
+            "sensor",
+            DOMAIN,
+            capacity_unique_id(ids[PATH]),
+            config_entry=owner,
+        )
+        reason = (
+            "belongs to another entry"
+            if case == "target_owner"
+            else "target already exists"
+        )
+    scenario.record(scenario.legacy(**options))
+    await scenario.assert_deferred(reason, caplog)
+
+
+@pytest.mark.asyncio
+async def test_shared_wwn_with_unique_serials_keeps_v2_disks_distinct(scenario):
+    scenario.coordinator.data["disks"][PATH]["wwn"] = "0x5000000000000001"
+    scenario.coordinator.data["disks"]["/dev/sdb"] = {
+        **scenario.coordinator.data["disks"][PATH],
+        "serial": "fixture-disk-B",
+    }
+    scenario.record(scenario.legacy())
+    identities, _ = await scenario.reconcile()
+    assert len(set(identities.values())) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reuse", ["rename", "recreate", "owner"])
+async def test_history_before_current_registry_ownership_is_rejected(
+    scenario, reuse, caplog
+):
+    await start_recorder(scenario.hass)
+    row = scenario.legacy()
+    scenario.record(row)
+    original_entity_id = row.entity_id
+    if reuse in {"rename", "recreate"}:
+        scenario.hass.states.async_remove(original_entity_id)
+    if reuse == "rename":
+        renamed = scenario.registry.async_update_entity(
+            row.entity_id, new_entity_id="sensor.renamed"
+        )
+        row = scenario.registry.async_update_entity(
+            renamed.entity_id, new_entity_id=row.entity_id
+        )
+    elif reuse == "recreate":
+        scenario.registry.async_remove(row.entity_id)
+        row = scenario.legacy()
+        assert row.entity_id == original_entity_id
+    else:
+        other = add_entry(scenario.hass)
+        scenario.registry.async_update_entity(
+            row.entity_id, config_entry_id=other.entry_id
+        )
+        row = scenario.registry.async_update_entity(
+            row.entity_id, config_entry_id=scenario.entry.entry_id
+        )
+    scenario.restore(row)
+    await scenario.assert_deferred("cannot be proved", caplog)
+
+
+@pytest.mark.asyncio
+async def test_disabled_entity_preserves_disabled_state_with_post_change_evidence(
+    scenario,
+):
+    await start_recorder(scenario.hass)
+    row = scenario.legacy(disabled_by=er.RegistryEntryDisabler.USER)
+    scenario.record(row)
+    # Disabled entities may have no runtime state. Use a recorded unavailable transition.
+    scenario.hass.states.async_set(row.entity_id, "unavailable")
+    ids, _ = await scenario.reconcile()
+    migrated = scenario.registry.async_get(row.entity_id)
+    assert migrated.unique_id == capacity_unique_id(ids[PATH])
+    assert migrated.disabled_by is er.RegistryEntryDisabler.USER
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("old_device", [False, True])
+async def test_rollback_after_second_row_update_fails(
+    scenario, monkeypatch, old_device
+):
+    scenario.coordinator.data["disks"]["/dev/sdb"] = {
+        **DISK,
+        "serial": "fixture-disk-B",
+    }
+    first, second = scenario.legacy(), scenario.legacy("/dev/sdb")
+    scenario.record(first)
+    scenario.record(second, "fixture-disk-B")
+    if old_device:
+        scope = pve_local_identity_context(scenario.entry).identity_id
+        identities, _ = plan_disks(scope, scenario.coordinator.data["disks"], {})
+        scenario.devices.async_get_or_create(
+            config_entry_id=scenario.entry.entry_id,
+            identifiers={(DOMAIN, identities[PATH])},
+            name="Existing disk device",
+        )
+    devices_before = dr.async_entries_for_config_entry(
+        scenario.devices, scenario.entry.entry_id
+    )
+    update = scenario.registry.async_update_entity
+
+    def fail_second(entity_id, **changes):
+        if entity_id == second.entity_id:
+            raise RuntimeError("injected update failure")
+        return update(entity_id, **changes)
+
+    monkeypatch.setattr(scenario.registry, "async_update_entity", fail_second)
+    with pytest.raises(RuntimeError, match="injected update failure"):
+        await scenario.reconcile()
+    for old in (first, second):
+        current = scenario.registry.async_get(old.entity_id)
+        assert (current.id, current.unique_id, current.device_id, current.name) == (
+            old.id,
+            old.unique_id,
+            old.device_id,
+            old.name,
+        )
+    devices = dr.async_entries_for_config_entry(
+        scenario.devices, scenario.entry.entry_id
+    )
+    assert devices == devices_before
+    assert BINDINGS_KEY not in scenario.entry.data
+
+
+@pytest.mark.asyncio
+async def test_history_limit(scenario, monkeypatch, caplog):
+    await start_recorder(scenario.hass)
+    monkeypatch.setattr(physical_disk_history, "_MAX_ROWS", 2)
+    row = scenario.legacy()
+    for value in ("119.22", "119.23", "119.24"):
+        scenario.hass.states.async_set(row.entity_id, value, {"Serial": SERIAL})
+    scenario.restore(row)
+    await scenario.assert_deferred("exceeds the safe query limit", caplog)
+
+
+@pytest.mark.asyncio
+async def test_registry_change_during_recorder_read_defers(
+    scenario, monkeypatch, caplog
+):
+    instance = await start_recorder(scenario.hass)
+    row = scenario.legacy()
+    scenario.record(row)
+    scenario.restore(row)
+    before = dict(scenario.entry.data)
+
+    async def change_registry(*_):
+        scenario.registry.async_update_entity(
+            row.entity_id, name="Changed during query"
+        )
+        return {row.entity_id: SERIAL}
+
+    monkeypatch.setattr(
+        instance, "async_add_executor_job", AsyncMock(side_effect=change_registry)
+    )
+    assert (await scenario.reconcile())[0] == {}
+    assert "ownership or state changed" in caplog.text
+    assert scenario.registry.async_get(row.entity_id).name == "Changed during query"
+    assert scenario.registry.async_get(row.entity_id).unique_id == row.unique_id
+    assert scenario.entry.data == before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("queued_conflict", [False, True])
+async def test_recorder_before_home_assistant_started(
+    scenario, queued_conflict, caplog
+):
+    instance = await start_recorder(scenario.hass, start_hass=False)
+    row = scenario.legacy()
+
+    def seed_previous_run():
+        with recorder_helper.session_scope(hass=scenario.hass) as session:
+            metadata = StatesMeta(entity_id=row.entity_id)
+            attributes = StateAttributes(shared_attrs='{"Serial":"fixture-disk-A"}')
+            session.add(
+                States(
+                    states_meta_rel=metadata,
+                    state_attributes=attributes,
+                    state="119.24",
+                    last_updated_ts=utcnow().timestamp(),
+                )
+            )
+
+    await instance.async_add_executor_job(seed_previous_run)
+    assert instance.async_get_queued_states([row.entity_id]) == {}
+    if queued_conflict:
+        scenario.record(row, "fixture-disk-B")
+    scenario.restore(row)
+
+    if queued_conflict:
+        await scenario.assert_deferred("uncommitted startup observations", caplog)
+    else:
+        ids, _ = await scenario.reconcile()
+        assert scenario.registry.async_get(
+            row.entity_id
+        ).unique_id == capacity_unique_id(ids[PATH])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scenario", [False], indirect=True)
+async def test_existing_noncanonical_capacity_target_blocks_legacy_migration(
+    scenario, caplog
+):
+    row = scenario.legacy()
+    scenario.record(row)
+    identities, _ = plan_disks(
+        scenario.entry.entry_id, scenario.coordinator.data["disks"], {}
+    )
+    previous_uid = f"{identities[PATH]}_capacity"
+    assert previous_uid != capacity_unique_id(identities[PATH])
+    scenario.registry.async_get_or_create(
+        "sensor", DOMAIN, previous_uid, config_entry=scenario.entry
+    )
+    await scenario.assert_deferred("target already exists", caplog)
+
+
+@pytest.mark.asyncio
+async def test_disabling_entity_after_last_observation_defers_history(scenario, caplog):
+    await start_recorder(scenario.hass)
+    row = scenario.legacy()
+    scenario.record(row)
+    scenario.registry.async_update_entity(
+        row.entity_id, disabled_by=er.RegistryEntryDisabler.USER
+    )
+    scenario.hass.states.async_remove(row.entity_id)
+    await scenario.assert_deferred(
+        "Latest legacy disk observation lacks a serial", caplog
+    )
+
+
+@pytest.mark.asyncio
+async def test_stale_history_is_ignored(scenario, monkeypatch, caplog):
+    await start_recorder(scenario.hass)
+    row = scenario.legacy()
+    scenario.record(row)
+    scenario.restore(row)
+    monkeypatch.setattr(physical_disk_history, "_MAX_AGE", timedelta(0))
+    await scenario.assert_deferred("cannot be proved", caplog)
+
+
+@pytest.mark.asyncio
+async def test_recorder_timeout_defers_without_registry_changes(
+    scenario, monkeypatch, caplog
+):
+    caplog.set_level("DEBUG", logger=physical_disk_history.__name__)
+    instance = await start_recorder(scenario.hass)
+    row = scenario.legacy()
+    scenario.record(row)
+    scenario.restore(row)
+    monkeypatch.setattr(physical_disk_history, "_TIMEOUT_SECONDS", 0.05)
+
+    # Match the Recorder executor signature while simulating an unresponsive query.
+    async def blocked_query(*_):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(instance, "async_add_executor_job", blocked_query)
+    await scenario.assert_deferred("Recorder is unavailable", caplog)
+    assert "TimeoutError" in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("is_physical", [False, True])
+async def test_device_created_during_history_read(scenario, monkeypatch, is_physical):
+    """Only changes to devices participating in this migration invalidate proof."""
+    instance = await start_recorder(scenario.hass)
+    row = scenario.legacy()
+    scenario.record(row)
+    scenario.restore(row)
+    query = instance.async_add_executor_job
+    identifier = (
+        "proxmox_physical_disk_v2_appeared_during_query"
+        if is_physical
+        else "proxmox_unrelated_node_details"
+    )
+
+    async def create_device(*args):
+        result = await query(*args)
+        scenario.devices.async_get_or_create(
+            config_entry_id=scenario.entry.entry_id,
+            identifiers={(DOMAIN, identifier)},
+        )
+        return result
+
+    monkeypatch.setattr(instance, "async_add_executor_job", create_device)
+    identities, _ = await scenario.reconcile()
+    current_row = scenario.registry.async_get(row.entity_id)
+    if is_physical:
+        assert not identities
+        assert current_row is row
+        assert BINDINGS_KEY not in scenario.entry.data
+    else:
+        assert current_row.id == row.id
+        assert current_row.unique_id == capacity_unique_id(identities[PATH])

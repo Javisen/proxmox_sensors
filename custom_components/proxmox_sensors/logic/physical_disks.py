@@ -86,7 +86,8 @@ def disk_identifier(scope, kind, value):
 
 
 def capacity_unique_id(identifier):
-    return f"{identifier}_capacity"
+    # The sensor platform canonicalizes all full unique IDs to lowercase.
+    return f"{identifier}_capacity".lower()
 
 
 def plan_disks(scope, disks, bindings):
@@ -183,7 +184,7 @@ def legacy_capacity_path(unique_id, context, server_id, node):
     ) else None
 
 
-def prove_legacy_rows(rows, states, entry_id, context, server_id, node, disks, identities):
+def prove_legacy_rows(rows, serials, entry_id, context, server_id, node, disks, identities):
     """Map old rows to new IDs only with an exact historical serial match."""
     planned = []
     seen = set()
@@ -198,8 +199,7 @@ def prove_legacy_rows(rows, states, entry_id, context, server_id, node, disks, i
         if len(candidates) != 1:
             raise DiskIdentityError("Legacy disk row has no unique inventory path")
         path = candidates[0]
-        state = states.get(row.entity_id)
-        historical = hardware_value((getattr(state, "attributes", None) or {}).get("Serial"))
+        historical = hardware_value(serials.get(row.entity_id))
         current = hardware_value(disks[path].get("serial"))
         if not historical or not current or _key(historical) != _key(current):
             raise DiskIdentityError("Legacy disk serial cannot be proved")

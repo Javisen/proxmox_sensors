@@ -12,6 +12,7 @@ from .physical_disks import (
     BINDINGS_KEY, DiskIdentityError, capacity_unique_id, hardware_value, plan_disks,
     legacy_capacity_path, prove_legacy_rows,
 )
+from .physical_disk_history import async_legacy_serials
 from .pve_local_identity import (
     coordinator_pve_local_identity_context, disks_group_identifier,
     node_device_identifier,
@@ -45,22 +46,7 @@ def _safe_remove_device(devices, registry, device):
     return True
 
 
-def reconcile_physical_registry(hass, entry, coordinator, node, enabled):
-    """Return safe path-to-ID mapping and protected devices for this setup."""
-    registry = er.async_get(hass)
-    devices = dr.async_get(hass)
-    rows = _disk_rows(registry, entry)
-    existing_devices = dr.async_entries_for_config_entry(devices, entry.entry_id)
-    old_device_ids = {device.id for device in existing_devices if _physical_device(device)}
-    protected = set(old_device_ids)
-    context = coordinator_pve_local_identity_context(coordinator)
-    group_identifier = disks_group_identifier(context, node.lower())
-    group = devices.async_get_device_by_identifier(
-        (DOMAIN, group_identifier), config_entry_id=entry.entry_id,
-    )
-    if group is not None:
-        protected.add(group.id)
-
+def _ownership_conflict(registry, entry, existing_devices, old_device_ids):
     for device in existing_devices:
         if device.id not in old_device_ids:
             continue
@@ -71,8 +57,32 @@ def reconcile_physical_registry(hass, entry, coordinator, node, enabled):
                     for row in er.async_entries_for_device(
                         registry, device.id, include_disabled_entities=True,
                     ))):
-            _LOGGER.warning("Physical disk device has conflicting Registry ownership")
-            return {}, protected
+            return True
+    return False
+
+
+async def async_reconcile_physical_registry(hass, entry, coordinator, node, enabled):
+    """Return safe path-to-ID mapping and protected devices for this setup."""
+    registry = er.async_get(hass)
+    devices = dr.async_get(hass)
+    rows = _disk_rows(registry, entry)
+    existing_devices = dr.async_entries_for_config_entry(devices, entry.entry_id)
+    old_physical_devices = {
+        device.id: device for device in existing_devices if _physical_device(device)
+    }
+    old_device_ids = set(old_physical_devices)
+    protected = set(old_device_ids)
+    context = coordinator_pve_local_identity_context(coordinator)
+    group_identifier = disks_group_identifier(context, node.lower())
+    group = devices.async_get_device_by_identifier(
+        (DOMAIN, group_identifier), config_entry_id=entry.entry_id,
+    )
+    if group is not None:
+        protected.add(group.id)
+
+    if _ownership_conflict(registry, entry, existing_devices, old_device_ids):
+        _LOGGER.warning("Physical disk device has conflicting Registry ownership")
+        return {}, protected
 
     if not enabled:
         # Preserve row customizations while the live entities and empty device
@@ -93,10 +103,6 @@ def reconcile_physical_registry(hass, entry, coordinator, node, enabled):
         return {}, protected
     disks = data.get("disks")
     scope = context.identity_id if not context.is_legacy else entry.entry_id
-    node_device = devices.async_get_device_by_identifier(
-        (DOMAIN, node_device_identifier(context, node.lower())),
-        config_entry_id=entry.entry_id,
-    )
     try:
         identities, bindings = plan_disks(scope, disks, entry.data.get(BINDINGS_KEY, {}))
         server_id = entry.data.get("server_id", "default")
@@ -106,33 +112,57 @@ def reconcile_physical_registry(hass, entry, coordinator, node, enabled):
                 row.unique_id, context, server_id, node.lower()
             ) is not None
         ]
-        migrations = []
         for row in old_rows:
             if row.device_id is not None and (group is None or row.device_id != group.id):
                 raise DiskIdentityError("Legacy disk row belongs to another device")
-            migrations.extend(prove_legacy_rows(
-                [row], hass.states, entry.entry_id, context,
-                server_id, node.lower(), disks, identities,
-            ))
+        entry_data, entry_options = entry.data, entry.options
+        serials = await async_legacy_serials(hass, registry, old_rows)
+        if (coordinator.data is not data or entry.data is not entry_data
+                or entry.options is not entry_options):
+            raise DiskIdentityError("Physical disk inventory or entry changed during migration")
+        if _disk_rows(registry, entry) != rows:
+            raise DiskIdentityError("Physical disk rows changed during migration")
+        # Other platforms can create unrelated devices while Recorder is queried.
+        current_devices = dr.async_entries_for_config_entry(devices, entry.entry_id)
+        current_physical_devices = {
+            device.id: device for device in current_devices if _physical_device(device)
+        }
+        current_group = devices.async_get_device_by_identifier(
+            (DOMAIN, group_identifier), config_entry_id=entry.entry_id,
+        )
+        if (current_physical_devices != old_physical_devices or current_group != group
+                or _ownership_conflict(registry, entry, current_devices, old_device_ids)):
+            raise DiskIdentityError("Physical disk device ownership changed during migration")
+        node_device = devices.async_get_device_by_identifier(
+            (DOMAIN, node_device_identifier(context, node.lower())),
+            config_entry_id=entry.entry_id,
+        )
+        migrations = prove_legacy_rows(
+            old_rows, serials, entry.entry_id, context, server_id, node.lower(),
+            disks, identities,
+        )
         target_ids = {target for _, _, target in migrations}
         if len(target_ids) != len(migrations):
             raise DiskIdentityError("Duplicate legacy migration target")
-        for path, identifier in identities.items():
+        for identifier in identities.values():
             uid = capacity_unique_id(identifier)
-            existing_id = registry.async_get_entity_id("sensor", DOMAIN, uid)
-            if existing_id:
+            # Include earlier migrations that used the uppercase entry scope.
+            for candidate_uid in dict.fromkeys((uid, f"{identifier}_capacity")):
+                existing_id = registry.async_get_entity_id("sensor", DOMAIN, candidate_uid)
+                if existing_id is None:
+                    continue
                 existing = registry.async_get(existing_id)
                 if existing.config_entry_id != entry.entry_id:
                     raise DiskIdentityError("Physical disk identity belongs to another entry")
                 if uid in target_ids:
                     raise DiskIdentityError("Legacy capacity target already exists")
+                if existing.device_id is not None:
+                    owner = devices.async_get(existing.device_id)
+                    if owner is None or (DOMAIN, identifier) not in owner.identifiers:
+                        raise DiskIdentityError("Physical capacity row belongs to another device")
             existing_device = devices.async_get_device_by_identifier(
                 (DOMAIN, identifier), config_entry_id=entry.entry_id,
             )
-            if existing_id and existing.device_id is not None:
-                owner = devices.async_get(existing.device_id)
-                if owner is None or (DOMAIN, identifier) not in owner.identifiers:
-                    raise DiskIdentityError("Physical capacity row belongs to another device")
             if (existing_device is not None and node_device is not None
                     and existing_device.via_device_id not in (None, node_device.id)):
                 raise DiskIdentityError("Physical disk device has another parent")
@@ -155,7 +185,8 @@ def reconcile_physical_registry(hass, entry, coordinator, node, enabled):
             existing = devices.async_get_device_by_identifier(
                 (DOMAIN, identifier), config_entry_id=entry.entry_id,
             )
-            if existing is not None and existing.id not in old_device_ids:
+            # Keep existing device metadata intact while a migration can roll back.
+            if existing is not None and (migrations or existing.id not in old_device_ids):
                 protected.add(existing.id)
                 continue
             model = str(disk.get("model") or "Disk")
@@ -211,10 +242,11 @@ def reconcile_physical_registry(hass, entry, coordinator, node, enabled):
     except Exception:
         for entity_id, old_uid, old_device in reversed(changed):
             current = registry.async_get(entity_id)
-            if current is not None:
-                registry.async_update_entity(
-                    entity_id, new_unique_id=old_uid, device_id=old_device,
-                )
+            if current is not None and (current.unique_id != old_uid or current.device_id != old_device):
+                changes = {"device_id": old_device}
+                if current.unique_id != old_uid:
+                    changes["new_unique_id"] = old_uid
+                registry.async_update_entity(entity_id, **changes)
         for device_id in reversed(created):
             device = devices.async_get(device_id)
             if device is not None:
