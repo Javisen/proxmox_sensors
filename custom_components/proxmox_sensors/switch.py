@@ -2,10 +2,12 @@
 
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.const import EntityCategory
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 
 from .const import DOMAIN
 from .logic.disk_smart import preferences, with_preference
+from .logic.physical_registry import device_for_entry
 
 
 class PhysicalDiskSmartSwitch(SwitchEntity):
@@ -84,8 +86,8 @@ async def async_setup_entry(hass, entry, async_add_entities):
                 row_id = registry.async_get_entity_id(
                     "switch", DOMAIN, f"{identifier}_protect_standby",
                 )
-                device = devices.async_get_device_by_identifier(
-                    (DOMAIN, identifier), config_entry_id=entry.entry_id,
+                device = device_for_entry(
+                    devices, (DOMAIN, identifier), config_entry_id=entry.entry_id,
                 )
                 row = registry.async_get(row_id) if row_id else None
                 if (row is not None and device is not None

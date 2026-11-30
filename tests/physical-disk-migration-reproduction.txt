@@ -1,7 +1,7 @@
 Physical disk migration with a restored state and an exact Recorder match
 
 Use a disposable Home Assistant environment with Python 3.14, Home Assistant
-Core 2026.11.3 and a local SQLite Recorder. No credentials or live Proxmox
+Core 2026.5.0 or 2026.11.3 and a local SQLite Recorder. No credentials or live Proxmox
 instance are required for the automated fixture.
 
 Manual scenario
@@ -24,8 +24,8 @@ Focused automated scenario
 
 Start in the integration repository with the candidate changes applied.
 
-Install Home Assistant Core 2026.11.3 and the Python test dependencies into
-a Python 3.14 virtual environment:
+For each Core version, use a separate Python 3.14 virtual environment.
+For example, install 2026.11.3 with:
 
   python -m pip install 'homeassistant==2026.11.3' pytest pytest-asyncio proxmoxer requests
 
@@ -37,3 +37,23 @@ For the focused positive fixture, select
 test_sensor_setup_recovers_from_real_recorder_and_preserves_history.
 The fixture uses an actual Home Assistant state registry and SQLite Recorder
 with synthetic disk data.
+
+If migration still defers
+
+- On older Core releases without Recorder's startup queue inspection, let
+  Home Assistant finish starting before reloading the integration through
+  Settings. If Recorder is excluded, disabled, or not ready, check it first.
+- Retained data can be older than seven days. It must still belong to the
+  current Registry row: an observation must postdate its latest Registry
+  change. A disable, rename or settings edit can move that boundary.
+- If the only evidence is older, has been purged, or conflicts, preserve the
+  Registry and history. In an isolated restore of a trusted backup, compare
+  the legacy entity ID and its Registry ownership with the latest genuine
+  measurement and the present hardware serial and WWN from independent
+  sources. Use a reload only if trustworthy current-ownership evidence is
+  present. If provenance cannot be recovered, keep the old history separate
+  from any fresh install or sensor for the verified current disk. Do not
+  edit the Registry or Recorder database or inject a state.
+- Queries use a shared per-attempt page budget, retain the five-second wait
+  limit and defer if a page budget or timestamp tie limit prevents verifying
+  the full ownership interval.

@@ -99,7 +99,9 @@ from .hardware import ProxmoxHardwareSensor, detect_sensor_type, hba_roc_name
 
 # Physical Disks
 from .disks import ProxmoxDiskSensor, ProxmoxDiskSmartSensor
-from ..logic.physical_registry import async_reconcile_physical_registry
+from ..logic.physical_registry import (
+    async_reconcile_physical_registry, device_for_entry, device_has_children,
+)
 from ..logic.physical_disk_metrics import (
     owned_percentage_row, percentage_used_available, percentage_used_obsolete,
 )
@@ -798,12 +800,7 @@ def _setup_storage_reconciliation(hass, entry, coordinator, node, storage_groups
                 rows = er.async_entries_for_device(
                     registry, device.id, include_disabled_entities=True
                 )
-                children = dr.async_entries_for_parent_device(devices, device.id)
-                referenced = any(
-                    other.via_device_id == device.id
-                    for other in devices.async_get_devices()
-                )
-                if not rows and not children and not referenced:
+                if not rows and not device_has_children(devices, device.id):
                     devices.async_remove_device(device.id)
             storage_groups.pop(storage_name, None)
         except Exception:
@@ -1005,8 +1002,8 @@ async def async_setup_entry(
             name=f"6. Mounted Disks: {node}",
         )
 
-        node_device = device_registry.async_get_device_by_identifier(
-            (DOMAIN, node_identifier), config_entry_id=entry.entry_id
+        node_device = device_for_entry(
+            device_registry, (DOMAIN, node_identifier), config_entry_id=entry.entry_id
         )
         physical_disk_ids, protected_physical_devices = await async_reconcile_physical_registry(
             hass, entry, coordinator, node, enable_physical_disks
@@ -1447,8 +1444,8 @@ async def async_setup_entry(
             snapshot = c_data.get("physical_smart", {}).get(identifier, {})
             if not percentage_used_obsolete(kind, snapshot):
                 continue
-            device = dev_reg.async_get_device_by_identifier(
-                (DOMAIN, identifier), config_entry_id=entry.entry_id,
+            device = device_for_entry(
+                dev_reg, (DOMAIN, identifier), config_entry_id=entry.entry_id,
             )
             if device is None:
                 continue
@@ -1461,8 +1458,8 @@ async def async_setup_entry(
     if server_type == "PVE" and cleanup_confirmed.get("storage") is True:
         context = coordinator_pve_local_identity_context(coordinator)
         for storage_name in c_data.get("storage", {}):
-            device = dev_reg.async_get_device_by_identifier(
-                (
+            device = device_for_entry(
+                dev_reg, (
                     DOMAIN,
                     storage_device_identifier(
                         context, str(node).lower(), storage_name

@@ -15,6 +15,7 @@ from ..logic.pve_local_identity import (
     node_device_identifier,
 )
 from ..logic.physical_disks import capacity_unique_id, hardware_value
+from ..logic.physical_registry import device_for_entry, device_parent_link
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -76,17 +77,17 @@ class ProxmoxDiskSensor(ProxmoxBaseSensor):
         if self._physical_identifier and (serial := hardware_value(disk.get("serial"))):
             info["serial_number"] = serial
 
-        try:
-            info["via_device_id"] = dr.async_get_device_id_by_identifier(
-                self.coordinator.hass,
-                (DOMAIN, node_device_identifier(context, node_id)),
-                config_entry_id=self.coordinator.config_entry.entry_id,
-            )
-        except ValueError:
+        devices = dr.async_get(self.coordinator.hass)
+        entry_id = self.coordinator.config_entry.entry_id
+        parent_identifier = (DOMAIN, node_device_identifier(context, node_id))
+        parent = device_for_entry(devices, parent_identifier, entry_id)
+        if parent is not None:
+            info.update(device_parent_link(devices, parent, parent_identifier))
+        else:
             _LOGGER.debug(
-                "Parent node device %s not found in config entry %s; omitting via_device_id",
+                "Parent node device %s not found in config entry %s",
                 node_id,
-                self.coordinator.config_entry.entry_id,
+                entry_id,
             )
         return info
 

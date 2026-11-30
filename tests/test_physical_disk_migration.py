@@ -1,6 +1,7 @@
 """Physical disk migration against real Home Assistant registries and SQLite."""
 
 import asyncio
+import logging
 from dataclasses import dataclass
 from datetime import timedelta
 from types import MappingProxyType, SimpleNamespace
@@ -14,12 +15,16 @@ from homeassistant.components.recorder.db_schema import (
     StateAttributes,
     States,
     StatesMeta,
+    Statistics,
+    StatisticsMeta,
 )
 from homeassistant.components.recorder.history import get_last_state_changes
+from homeassistant.components.recorder.tasks import PurgeTask
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import recorder as recorder_helper
+from homeassistant.helpers.entity_platform import EntityPlatform
 from homeassistant.util.dt import utcnow
 
 from custom_components.proxmox_sensors.const import DOMAIN
@@ -50,7 +55,7 @@ DISK = {"serial": SERIAL, "type": "ssd", "model": "Fixture SSD", "size": 1280356
 async def hass(tmp_path):
     hass = HomeAssistant(str(tmp_path))
     hass.config_entries = config_entries.ConfigEntries(hass, {})
-    hass.config_entries._initialized.set()
+    await hass.config_entries.async_initialize()
     loader.async_setup(hass)
     hass.config.skip_pip = True
     dr.async_setup(hass)
@@ -467,9 +472,10 @@ async def test_rollback_after_second_row_update_fails(
 @pytest.mark.asyncio
 async def test_history_limit(scenario, monkeypatch, caplog):
     await start_recorder(scenario.hass)
-    monkeypatch.setattr(physical_disk_history, "_MAX_ROWS", 2)
+    monkeypatch.setattr(physical_disk_history, "_PAGE_SIZE", 2)
+    monkeypatch.setattr(physical_disk_history, "_MAX_PAGES", 1)
     row = scenario.legacy()
-    for value in ("119.22", "119.23", "119.24"):
+    for value in ("119.21", "119.22", "119.23", "119.24"):
         scenario.hass.states.async_set(row.entity_id, value, {"Serial": SERIAL})
     scenario.restore(row)
     await scenario.assert_deferred("exceeds the safe query limit", caplog)
@@ -523,14 +529,27 @@ async def test_recorder_before_home_assistant_started(
             )
 
     await instance.async_add_executor_job(seed_previous_run)
-    assert instance.async_get_queued_states([row.entity_id]) == {}
+    inspect_queue = getattr(instance, "async_get_queued_states", None)
+    if inspect_queue is not None:
+        assert inspect_queue([row.entity_id]) == {}
     if queued_conflict:
         scenario.record(row, "fixture-disk-B")
     scenario.restore(row)
 
-    if queued_conflict:
+    if inspect_queue is None:
+        await scenario.assert_deferred("retry after startup", caplog)
+        await scenario.hass.async_start()
+        await asyncio.wait_for(instance.async_recorder_ready.wait(), 5)
+        if queued_conflict:
+            await scenario.assert_deferred(
+                "history contains conflicting serials", caplog
+            )
+            return
+    elif queued_conflict:
         await scenario.assert_deferred("uncommitted startup observations", caplog)
-    else:
+        return
+
+    if not queued_conflict:
         ids, _ = await scenario.reconcile()
         assert scenario.registry.async_get(
             row.entity_id
@@ -569,14 +588,306 @@ async def test_disabling_entity_after_last_observation_defers_history(scenario, 
     )
 
 
+def seed_history(hass, samples):
+    """Seed synthetic measurements using Recorder's executor."""
+    with recorder_helper.session_scope(hass=hass) as session:
+        for entity_id, timestamp, count, oldest_conflict in samples:
+            metadata = StatesMeta(entity_id=entity_id)
+            attributes = StateAttributes(shared_attrs='{"Serial":"fixture-disk-A"}')
+            session.add_all(
+                States(
+                    states_meta_rel=metadata,
+                    state_attributes=attributes,
+                    state="119.24",
+                    last_updated_ts=timestamp - (index // 3),
+                )
+                for index in range(count)
+            )
+            if oldest_conflict:
+                session.add(
+                    States(
+                        states_meta_rel=metadata,
+                        state_attributes=StateAttributes(
+                            shared_attrs='{"Serial":"fixture-disk-B"}'
+                        ),
+                        state="119.24",
+                        last_updated_ts=timestamp - count,
+                    )
+                )
+
+
 @pytest.mark.asyncio
-async def test_stale_history_is_ignored(scenario, monkeypatch, caplog):
-    await start_recorder(scenario.hass)
+@pytest.mark.parametrize("conflict", [False, True])
+async def test_retained_history_older_than_a_week_spans_multiple_pages(
+    scenario, monkeypatch, caplog, conflict
+):
+    instance = await start_recorder(scenario.hass, purge_keep_days=30)
+    observation = utcnow() - timedelta(days=14)
+    with monkeypatch.context() as clock:
+        clock.setattr(er, "utcnow", lambda: observation - timedelta(days=1))
+        row = scenario.legacy(disabled_by=er.RegistryEntryDisabler.USER)
+
+    # Equal timestamps straddle page boundaries. A conflict beyond the first
+    # 1,024 observations must still prevent the entire migration.
+    await instance.async_add_executor_job(
+        seed_history,
+        scenario.hass,
+        [(row.entity_id, observation.timestamp(), 1100, conflict)],
+    )
+    if conflict:
+        await scenario.assert_deferred("history contains conflicting serials", caplog)
+    else:
+        ids, _ = await scenario.reconcile()
+        migrated = scenario.registry.async_get(row.entity_id)
+        assert migrated.unique_id == capacity_unique_id(ids[PATH])
+        assert migrated.disabled_by is er.RegistryEntryDisabler.USER
+
+
+@pytest.mark.asyncio
+async def test_oversized_timestamp_tie_defers(scenario, monkeypatch, caplog):
+    instance = await start_recorder(scenario.hass)
+    row = scenario.legacy()
+    monkeypatch.setattr(physical_disk_history, "_PAGE_SIZE", 2)
+    await instance.async_add_executor_job(
+        seed_history, scenario.hass, [(row.entity_id, utcnow().timestamp(), 3, False)]
+    )
+    await scenario.assert_deferred("safe timestamp tie limit", caplog)
+
+
+@pytest.mark.asyncio
+async def test_more_than_32_small_histories_share_the_migration_budget(scenario):
+    instance = await start_recorder(scenario.hass)
+    rows = []
+    disks = scenario.coordinator.data["disks"]
+    disks.clear()
+    for index in range(33):
+        path = f"/dev/fixture{index}"
+        disks[path] = {**DISK, "serial": f"fixture-disk-{index}"}
+        row = scenario.legacy(path)
+        rows.append(row)
+        scenario.record(row, disks[path]["serial"])
+        scenario.restore(row)
+
+    await instance.async_block_till_done()
+    ids, _ = await scenario.reconcile()
+    assert len(ids) == 33
+    for path, row in zip(disks, rows, strict=True):
+        assert scenario.registry.async_get(row.entity_id).unique_id == (
+            capacity_unique_id(ids[path])
+        )
+
+
+@pytest.mark.asyncio
+async def test_missing_queue_api_after_startup_uses_committed_history(
+    scenario, monkeypatch
+):
+    instance = await start_recorder(scenario.hass)
+    monkeypatch.setattr(instance, "async_get_queued_states", None, raising=False)
     row = scenario.legacy()
     scenario.record(row)
     scenario.restore(row)
-    monkeypatch.setattr(physical_disk_history, "_MAX_AGE", timedelta(0))
+    ids, _ = await scenario.reconcile()
+    assert scenario.registry.async_get(row.entity_id).unique_id == (
+        capacity_unique_id(ids[PATH])
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scenario", [False], indirect=True)
+async def test_v523_uppercase_capacity_survives_platform_reload(scenario):
+    instance = await start_recorder(scenario.hass)
+    identities, bindings = plan_disks(
+        scenario.entry.entry_id, scenario.coordinator.data["disks"], {}
+    )
+    scenario.coordinator.data["physical_disk_ids"] = identities
+    identifier = identities[PATH]
+    old_uid = f"{identifier}_capacity"
+    assert old_uid != capacity_unique_id(identifier)
+    device = scenario.devices.async_get_or_create(
+        config_entry_id=scenario.entry.entry_id,
+        identifiers={(DOMAIN, identifier)},
+        name="Physical disk",
+    )
+    row = scenario.registry.async_get_or_create(
+        "sensor",
+        DOMAIN,
+        old_uid,
+        suggested_object_id="custom_disk_capacity",
+        config_entry=scenario.entry,
+        device_id=device.id,
+    )
+    row = scenario.registry.async_update_entity(
+        row.entity_id, name="Custom disk capacity", icon="mdi:harddisk"
+    )
+    row = scenario.registry.async_update_entity_options(
+        row.entity_id, "sensor", {"display_precision": 3}
+    )
+    scenario.hass.config_entries.async_update_entry(
+        scenario.entry, data={**scenario.entry.data, BINDINGS_KEY: bindings}
+    )
+    scenario.record(row)
+    await physical_disk_history._async_flush_recorder(scenario.hass, instance)
+    scenario.restore(row)
+
+    # Seed the existing long-term statistic under the pre-upgrade entity ID.
+    def seed_statistic():
+        with recorder_helper.session_scope(hass=scenario.hass) as session:
+            meta = StatisticsMeta(statistic_id=row.entity_id, source="recorder")
+            session.add(meta)
+            session.flush()
+            session.add(
+                Statistics(
+                    metadata_id=meta.id, start_ts=utcnow().timestamp(), mean=119.24
+                )
+            )
+
+    await instance.async_add_executor_job(seed_statistic)
+
+    async def setup_capacity(hass, entry, add_entities):
+        def only_capacity(entities):
+            add_entities(
+                [entity for entity in entities if type(entity) is ProxmoxDiskSensor]
+            )
+
+        await async_setup_entry(hass, entry, only_capacity)
+
+    platform = EntityPlatform(
+        hass=scenario.hass,
+        logger=logging.getLogger(__name__),
+        domain="sensor",
+        platform_name=DOMAIN,
+        platform=SimpleNamespace(async_setup_entry=setup_capacity),
+        scan_interval=timedelta(seconds=30),
+        entity_namespace=None,
+    )
+
+    async def setup_platform():
+        assert await platform.async_setup_entry(scenario.entry)
+        assert list(platform.entities) == [row.entity_id]
+        assert float(scenario.hass.states.get(row.entity_id).state) == 119.24
+        assert scenario.registry.async_get_entity_id("sensor", DOMAIN, old_uid) is None
+        migrated = scenario.registry.async_get(row.entity_id)
+        assert (migrated.id, migrated.name, migrated.icon, migrated.device_id) == (
+            row.id,
+            row.name,
+            row.icon,
+            device.id,
+        )
+        assert migrated.options["sensor"]["display_precision"] == 3
+
+    await setup_platform()
+    after = scenario.snapshot()
+    await platform.async_reset()
+    assert not platform.entities
+    await setup_platform()
+    registry_after, devices_after, bindings_after = scenario.snapshot()
+    assert registry_after == after[0]
+    assert {device.id for device in devices_after} == {device.id for device in after[1]}
+    assert bindings_after == after[2]
+
+    history = await instance.async_add_executor_job(
+        get_last_state_changes, scenario.hass, 3, row.entity_id
+    )
+    assert any(state.state == "119.24" for state in history[row.entity_id])
+
+    def read_statistic():
+        from sqlalchemy import select
+
+        with recorder_helper.session_scope(hass=scenario.hass) as session:
+            return session.scalar(
+                select(Statistics.mean)
+                .join(StatisticsMeta, Statistics.metadata_id == StatisticsMeta.id)
+                .where(StatisticsMeta.statistic_id == row.entity_id)
+            )
+
+    assert await instance.async_add_executor_job(read_statistic) == 119.24
+    await platform.async_reset()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reason", ["edit", "purge"])
+async def test_prior_observation_without_current_ownership_proof_defers(
+    scenario, monkeypatch, caplog, reason
+):
+    instance = await start_recorder(scenario.hass)
+    observation = utcnow() - timedelta(days=14)
+    with monkeypatch.context() as clock:
+        clock.setattr(er, "utcnow", lambda: observation - timedelta(days=1))
+        row = scenario.legacy()
+
+    await instance.async_add_executor_job(
+        seed_history,
+        scenario.hass,
+        [(row.entity_id, observation.timestamp(), 1, False)],
+    )
+    if reason == "purge":
+        instance.queue_task(PurgeTask(utcnow() - timedelta(days=10), False, False))
+    else:
+        scenario.registry.async_update_entity(row.entity_id, name="Edited in settings")
     await scenario.assert_deferred("cannot be proved", caplog)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scenario", [False], indirect=True)
+async def test_existing_uppercase_and_lowercase_rows_conflict(scenario, caplog):
+    identities, _ = plan_disks(
+        scenario.entry.entry_id, scenario.coordinator.data["disks"], {}
+    )
+    uid = capacity_unique_id(identities[PATH])
+    for spelling in (uid, f"{identities[PATH]}_capacity"):
+        scenario.registry.async_get_or_create(
+            "sensor", DOMAIN, spelling, config_entry=scenario.entry
+        )
+    await scenario.assert_deferred("capacity identifiers conflict", caplog)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scenario", [False], indirect=True)
+async def test_persisted_identifiers_cannot_share_a_canonical_capacity_id(
+    scenario, caplog
+):
+    identities, bindings = plan_disks(
+        scenario.entry.entry_id, scenario.coordinator.data["disks"], {}
+    )
+    identifier = identities[PATH]
+    second_serial = "fixture-disk-B"
+    scenario.coordinator.data["disks"]["/dev/sdb"] = {**DISK, "serial": second_serial}
+    bindings[identifier.lower()] = {"serial": second_serial}
+    scenario.hass.config_entries.async_update_entry(
+        scenario.entry, data={**scenario.entry.data, BINDINGS_KEY: bindings}
+    )
+    await scenario.assert_deferred("capacity identifiers conflict", caplog)
+
+
+@pytest.mark.asyncio
+async def test_overlapping_recorder_migrations_have_one_writer(
+    scenario,
+    monkeypatch,
+):
+    instance = await start_recorder(scenario.hass)
+    row = scenario.legacy()
+    scenario.record(row)
+    scenario.restore(row)
+    query = instance.async_add_executor_job
+    both_read = asyncio.Event()
+    arrivals = 0
+
+    async def read_then_wait(*args):
+        nonlocal arrivals
+        result = await query(*args)
+        arrivals += 1
+        if arrivals == 2:
+            both_read.set()
+        await asyncio.wait_for(both_read.wait(), 4)
+        return result
+
+    monkeypatch.setattr(instance, "async_add_executor_job", read_then_wait)
+    first, second = await asyncio.gather(scenario.reconcile(), scenario.reconcile())
+    assert sum(bool(ids) for ids, _ in (first, second)) == 1
+    identities = first[0] or second[0]
+    assert scenario.registry.async_get(row.entity_id).unique_id == (
+        capacity_unique_id(identities[PATH])
+    )
 
 
 @pytest.mark.asyncio
