@@ -8,6 +8,8 @@ import time
 from urllib.parse import urlencode
 from proxmoxer import ProxmoxAPI
 
+from .logic.sidecar_compat import assess_version
+
 LOGGER = logging.getLogger(__name__)
 
 
@@ -471,6 +473,39 @@ class ProxmoxClient:
                 if raise_errors:
                     raise
                 return {}
+
+        return await hass.async_add_executor_job(_fetch)
+
+    async def get_sidecar_compatibility_http(self, hass, requires_smart_disk):
+        """Check compatibility without requesting disk or sensor measurements."""
+        base = f"http://{self._host}:9000"
+
+        def _fetch():
+            try:
+                response = requests.get(f"{base}/health?compat=1", timeout=3)
+                if response.status_code == 404:
+                    if not requires_smart_disk:
+                        return {"status": "legacy_compatible", "version": None}
+                    probe = requests.get(
+                        f"{base}/smart-disk?path=invalid&protect=0", timeout=3,
+                    )
+                    if probe.status_code == 404:
+                        return {"status": "legacy_incompatible", "version": None}
+                    if probe.status_code == 500 and probe.json() == {
+                        "error": "Invalid block device path"
+                    }:
+                        return {"status": "legacy_compatible", "version": None}
+                    return {"status": "invalid", "version": None}
+                if response.status_code != 200:
+                    return {"status": "invalid", "version": None}
+                payload = response.json()
+                status = assess_version(payload, requires_smart_disk)
+                version = payload.get("version") if isinstance(payload, dict) else None
+                return {"status": status, "version": version}
+            except requests.exceptions.RequestException:
+                return {"status": "unreachable", "version": None}
+            except (ValueError, TypeError):
+                return {"status": "invalid", "version": None}
 
         return await hass.async_add_executor_job(_fetch)
 

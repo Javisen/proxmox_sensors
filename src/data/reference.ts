@@ -51,6 +51,13 @@ export const pveNodeGroups: ReferenceGroup[] = [
         attributes: ["Sensors endpoint", "SMART endpoint", "Memory endpoint", "Mounts endpoint"],
       },
       {
+        name: "Sidecar Update",
+        type: "Sensor",
+        state: "No / Yes / Unknown",
+        description: "Whether a newer stable sidecar version is available for this PVE node. Legacy sidecars report Yes when a stable version is known.",
+        attributes: ["Installed version", "Latest stable version"],
+      },
+      {
         name: "CPU Info",
         type: "Sensor",
         description: "CPU model reported by the node, with a core-count fallback.",

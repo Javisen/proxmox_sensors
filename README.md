@@ -322,6 +322,8 @@ Possible states are `ok`, `degraded`, `error` and `unknown`.
 
 When a sidecar endpoint fails, previously valid hardware values can be preserved instead of disappearing immediately.
 
+Each node also has a **Sidecar Update** sensor on the same device. It reports `No` or `Yes` and includes the installed and latest known stable sidecar versions as attributes. A Legacy sidecar reports `Yes` when a stable reference is available; updates are installed manually using the sidecar installer.
+
 ---
 
 ## 🌐 Cluster Monitoring

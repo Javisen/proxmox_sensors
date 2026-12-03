@@ -421,7 +421,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     if unload_ok:
         hass.data[DOMAIN].pop(entry.entry_id, None)
-        if not hass.data[DOMAIN]:
+        if not any(key != "_sidecar_release_feed" for key in hass.data[DOMAIN]):
             hass.data.pop(DOMAIN)
 
     return unload_ok
