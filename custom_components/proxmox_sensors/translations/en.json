@@ -637,7 +637,7 @@
         "name": "Node Status"
       },
       "sidecar_status": {"name": "Sidecar Status", "state_attributes": {"sensors_status": {"name": "Sensors endpoint status"}, "smart_status": {"name": "SMART endpoint status"}, "memory_status": {"name": "Memory endpoint status"}, "mounts_status": {"name": "Mounts endpoint status"}, "sidecar_version": {"name": "Sidecar version"}, "sidecar_minimum_version": {"name": "Minimum sidecar version"}, "sidecar_compatibility": {"name": "Sidecar compatibility"}}},
-      "sidecar_update": {"name": "Sidecar Update", "state": {"No": "No", "Yes": "Yes", "Unknown": "Unknown"}, "state_attributes": {"installed_version": {"name": "Installed version"}, "latest_version": {"name": "Latest stable version"}}},
+      "sidecar_update": {"name": "Sidecar Update", "state": {"no": "No", "yes": "Yes", "unknown": "Unknown"}, "state_attributes": {"installed_version": {"name": "Installed version"}, "latest_version": {"name": "Latest stable version"}}},
       "replication_jobs": {"name": "Replication Jobs"},
       "replication_status": {"name": "Replication Status"},
       "replication_last_sync": {"name": "Replication {job_id} Last Replication"},

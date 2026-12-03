@@ -627,7 +627,7 @@
       "proxmox_node": {
         "name": "Stato Nodo"
       },
-      "sidecar_status": {"name": "Sidecar Status", "state_attributes": {"sensors_status": {"name": "Stato endpoint sensori"}, "smart_status": {"name": "Stato endpoint SMART"}, "memory_status": {"name": "Stato endpoint memoria"}, "mounts_status": {"name": "Stato endpoint montaggi"}, "sidecar_version": {"name": "Versione del sidecar"}, "sidecar_minimum_version": {"name": "Versione minima del sidecar"}, "sidecar_compatibility": {"name": "Compatibilità del sidecar"}}}, "sidecar_update": {"name": "Aggiornamento del sidecar", "state": {"No": "No", "Yes": "Sì", "Unknown": "Sconosciuto"}, "state_attributes": {"installed_version": {"name": "Versione installata"}, "latest_version": {"name": "Ultima versione stabile"}}},
+      "sidecar_status": {"name": "Sidecar Status", "state_attributes": {"sensors_status": {"name": "Stato endpoint sensori"}, "smart_status": {"name": "Stato endpoint SMART"}, "memory_status": {"name": "Stato endpoint memoria"}, "mounts_status": {"name": "Stato endpoint montaggi"}, "sidecar_version": {"name": "Versione del sidecar"}, "sidecar_minimum_version": {"name": "Versione minima del sidecar"}, "sidecar_compatibility": {"name": "Compatibilità del sidecar"}}}, "sidecar_update": {"name": "Aggiornamento del sidecar", "state": {"no": "No", "yes": "Sì", "unknown": "Sconosciuto"}, "state_attributes": {"installed_version": {"name": "Versione installata"}, "latest_version": {"name": "Ultima versione stabile"}}},
       "replication_jobs": {"name": "Replication Jobs"},
       "replication_status": {"name": "Replication Status"},
       "replication_last_sync": {"name": "Replication {job_id} Last Replication"},

@@ -6,22 +6,14 @@ import ProjectNotice from "../components/dashboard/ProjectNotice.astro";
 import QuickLinkRow from "../components/dashboard/QuickLinkRow.astro";
 import { homeDashboard } from "../data/homeDashboard";
 import { projectSnapshot } from "../data/projectSnapshot";
-import previewNoticesFixture from "../../scripts/fixtures/project-notices/warning-active.json";
-import { normalizeNoticesDocument } from "../../scripts/project-notices.mjs";
 import AppLayout from "../layouts/AppLayout.astro";
 import "../styles/dashboard.css";
 
-const useNoticePreview = import.meta.env.PROJECT_NOTICES_PREVIEW === "warning-active";
-const previewNotices = useNoticePreview
-  ? normalizeNoticesDocument(previewNoticesFixture, { now: new Date(projectSnapshot.generatedAt) })
-  : null;
-const noticeIds = new Set(previewNotices?.visibleNoticeIds ?? projectSnapshot.visibleNoticeIds);
-const visibleNotices = (previewNotices?.notices ?? projectSnapshot.notices)
+const noticeIds = new Set(projectSnapshot.visibleNoticeIds);
+const visibleNotices = projectSnapshot.notices
   .filter((notice) => noticeIds.has(notice.id));
 const language = Astro.currentLocale === "es" ? "es" : "en";
-const noticeSourceState = useNoticePreview
-  ? "preview"
-  : projectSnapshot.sources.projectNotices.status;
+const noticeSourceState = projectSnapshot.sources.projectNotices.status;
 ---
 
 <AppLayout
@@ -39,9 +31,6 @@ const noticeSourceState = useNoticePreview
           <div>
             <h2 id="project-notices-title">Project Notices</h2>
           </div>
-          {noticeSourceState === "preview" && (
-            <span class="project-notices__source project-notices__source--preview">Development fixture</span>
-          )}
           {noticeSourceState === "stale" && (
             <span class="project-notices__source">Cached source</span>
           )}

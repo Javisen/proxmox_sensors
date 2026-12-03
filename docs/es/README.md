@@ -70,7 +70,7 @@ Cada nodo PVE expone un sensor de diagnóstico **Sidecar Status** que resume el 
 - Sensores
 - SMART
 
-El sensor **Actualización del sidecar** aparece junto a Sidecar Status en el dispositivo del nodo. Su estado interno `No`/`Yes` (mostrado como `No`/`Sí` en el dashboard) compara la versión instalada con la última versión estable conocida; ambas figuran como atributos. El sidecar se actualiza manualmente siguiendo la guía de instalación.
+El sensor **Actualización del sidecar** aparece junto a Sidecar Status en el dispositivo del nodo. Su estado se muestra como `No`/`Sí` en español y compara la versión instalada con la última versión estable conocida; ambas figuran como atributos. El sidecar se actualiza manualmente siguiendo la guía de instalación.
 
 ### 📊 Nuevos sensores porcentuales
 

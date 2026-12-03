@@ -627,7 +627,7 @@
       "proxmox_node": {
         "name": "节点状态"
       },
-      "sidecar_status": {"name": "Sidecar Status", "state_attributes": {"sensors_status": {"name": "传感器端点状态"}, "smart_status": {"name": "SMART 端点状态"}, "memory_status": {"name": "内存端点状态"}, "mounts_status": {"name": "挂载点端点状态"}, "sidecar_version": {"name": "Sidecar 版本"}, "sidecar_minimum_version": {"name": "Sidecar 最低版本"}, "sidecar_compatibility": {"name": "Sidecar 兼容性"}}}, "sidecar_update": {"name": "Sidecar 更新", "state": {"No": "否", "Yes": "是", "Unknown": "未知"}, "state_attributes": {"installed_version": {"name": "已安装版本"}, "latest_version": {"name": "最新稳定版本"}}},
+      "sidecar_status": {"name": "Sidecar Status", "state_attributes": {"sensors_status": {"name": "传感器端点状态"}, "smart_status": {"name": "SMART 端点状态"}, "memory_status": {"name": "内存端点状态"}, "mounts_status": {"name": "挂载点端点状态"}, "sidecar_version": {"name": "Sidecar 版本"}, "sidecar_minimum_version": {"name": "Sidecar 最低版本"}, "sidecar_compatibility": {"name": "Sidecar 兼容性"}}}, "sidecar_update": {"name": "Sidecar 更新", "state": {"no": "否", "yes": "是", "unknown": "未知"}, "state_attributes": {"installed_version": {"name": "已安装版本"}, "latest_version": {"name": "最新稳定版本"}}},
       "replication_jobs": {"name": "Replication Jobs"},
       "replication_status": {"name": "Replication Status"},
       "replication_last_sync": {"name": "Replication {job_id} Last Replication"},

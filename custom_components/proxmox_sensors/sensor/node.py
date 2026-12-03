@@ -79,7 +79,7 @@ class ProxmoxSidecarStatusSensor(ProxmoxBaseSensor):
 
 class ProxmoxSidecarUpdateSensor(ProxmoxBaseSensor):
     _attr_device_class = SensorDeviceClass.ENUM
-    _attr_options = ["No", "Yes", "Unknown"]
+    _attr_options = ["no", "yes", "unknown"]
     _attr_entity_registry_enabled_default = True
     _attr_entity_registry_visible_default = True
     _attr_icon = "mdi:package-up"
@@ -110,8 +110,8 @@ class ProxmoxSidecarUpdateSensor(ProxmoxBaseSensor):
     def _get_value(self):
         installed = self.installed_version
         if installed is None or self.feed.latest_version is None:
-            return "Unknown"
-        return "Yes" if sidecar_update_available(installed, self.feed.latest_version) else "No"
+            return "unknown"
+        return "yes" if sidecar_update_available(installed, self.feed.latest_version) else "no"
 
     @property
     def extra_state_attributes(self):
