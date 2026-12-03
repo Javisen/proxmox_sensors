@@ -627,7 +627,7 @@
       "proxmox_node": {
         "name": "Estado do Nó"
       },
-      "sidecar_status": {"name": "Sidecar Status"},
+      "sidecar_status": {"name": "Sidecar Status", "state_attributes": {"sensors_status": {"name": "Estado do endpoint de sensores"}, "smart_status": {"name": "Estado do endpoint SMART"}, "memory_status": {"name": "Estado do endpoint de memória"}, "mounts_status": {"name": "Estado do endpoint de montagens"}, "sidecar_version": {"name": "Versão do sidecar"}, "sidecar_minimum_version": {"name": "Versão mínima do sidecar"}, "sidecar_compatibility": {"name": "Compatibilidade do sidecar"}}}, "sidecar_update": {"name": "Atualização do sidecar", "state": {"no": "Não", "yes": "Sim", "unknown": "Desconhecido"}, "state_attributes": {"installed_version": {"name": "Versão instalada"}, "latest_version": {"name": "Versão estável mais recente"}}},
       "replication_jobs": {"name": "Replication Jobs"},
       "replication_status": {"name": "Replication Status"},
       "replication_last_sync": {"name": "Replication {job_id} Last Replication"},
@@ -748,6 +748,7 @@
     }
   },
   "selector": {"platform_type": {"options": {"pve": "Proxmox VE", "pbs": "Proxmox Backup Server", "cluster": "Cluster Proxmox", "pdm": "Proxmox Datacenter Manager"}}, "cluster_scope_action": {"options": {"keep": "Manter associado ao cluster", "independent": "Independente — sem migração de entidades VM/LXC entre nós"}}},
+  "issues": {"sidecar_incompatible": {"title": "É necessária uma atualização do sidecar em {node}", "description": "O sidecar em {node} não tem a versão ou a capacidade SMART por disco exigida por esta instalação. Atualize-o seguindo o guia oficial de instalação; o aviso desaparece quando a compatibilidade for confirmada."}},
   "services": {
     "create_vzdump_backup": {
       "name": "Proxmox: Iniciar backup",

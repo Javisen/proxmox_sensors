@@ -1,11 +1,13 @@
 """Physical disk migration against real Home Assistant registries and SQLite."""
 
 import asyncio
+import json
 import logging
 from dataclasses import dataclass
 from datetime import timedelta
 from types import MappingProxyType, SimpleNamespace
 from unittest.mock import AsyncMock, Mock
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 import pytest_asyncio
@@ -19,14 +21,16 @@ from homeassistant.components.recorder.db_schema import (
     StatisticsMeta,
 )
 from homeassistant.components.recorder.history import get_last_state_changes
-from homeassistant.components.recorder.tasks import PurgeTask
+from homeassistant.components.recorder.tasks import PurgeTask, SynchronizeTask
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import recorder as recorder_helper
 from homeassistant.helpers.entity_platform import EntityPlatform
 from homeassistant.util.dt import utcnow
+from requests import Response
 
+from custom_components.proxmox_sensors.api import ProxmoxClient
 from custom_components.proxmox_sensors.const import DOMAIN
 from custom_components.proxmox_sensors.logic import physical_disk_history
 from custom_components.proxmox_sensors.logic.physical_disks import (
@@ -34,16 +38,20 @@ from custom_components.proxmox_sensors.logic.physical_disks import (
     capacity_unique_id,
     legacy_capacity_unique_id,
     plan_disks,
+    smart_identity_matches,
 )
 from custom_components.proxmox_sensors.logic.physical_registry import (
     async_reconcile_physical_registry,
 )
 from custom_components.proxmox_sensors.logic.pve_local_identity import (
     disks_group_identifier,
+    node_device_identifier,
     pve_local_identity_context,
 )
 from custom_components.proxmox_sensors.sensor import async_setup_entry
 from custom_components.proxmox_sensors.sensor.disks import ProxmoxDiskSensor
+from custom_components.proxmox_sensors.sensor.node import ProxmoxSidecarUpdateSensor
+from custom_components.proxmox_sensors.sidecar_releases import SidecarReleaseFeed
 
 NODE = "pve"
 PATH = "/dev/sda"
@@ -272,6 +280,177 @@ async def test_sensor_setup_recovers_from_real_recorder_and_preserves_history(sc
     entities.clear()
     await async_setup_entry(scenario.hass, scenario.entry, entities.extend)
     assert [(type(entity), entity.unique_id) for entity in entities] == other_sensors
+
+
+async def simulate_sidecar_recovery(scenario, monkeypatch):
+    """Provide restored startup states independently of the simulated HTTP fault."""
+    instance = await start_recorder(scenario.hass, purge_keep_days=30)
+    observed_at = utcnow() - timedelta(days=14)
+    inventory = scenario.coordinator.data["disks"]
+    inventory.clear()
+    rows = {}
+    with monkeypatch.context() as clock:
+        clock.setattr(er, "utcnow", lambda: observed_at - timedelta(days=1))
+        for index, path in enumerate(("/dev/sda", "/dev/sdb", "/dev/sdc"), start=1):
+            inventory[path] = {
+                **DISK,
+                "serial": f"fixture-history-{index}",
+                "wwn": f"0x500000000000000{index}",
+            }
+            row = scenario.legacy(path)
+            rows[path] = scenario.registry.async_update_entity_options(
+                row.entity_id, "sensor", {"display_precision": 3}
+            )
+
+    for path, row in rows.items():
+        scenario.hass.states.async_set(
+            row.entity_id,
+            "119.24",
+            {"Serial": inventory[path]["serial"]},
+            timestamp=observed_at.timestamp(),
+        )
+    committed = scenario.hass.loop.create_future()
+    instance.queue_task(SynchronizeTask(committed))
+    await asyncio.wait_for(committed, 5)
+    upgraded = False
+
+    def fake_get(url, *, timeout):
+        target = urlsplit(url)
+        assert target.hostname == "sidecar.invalid"
+        assert target.path == "/smart-disk"
+        query = parse_qs(target.query)
+        assert query["protect"] == ["0"]
+        disk = inventory[query["path"][0]]
+        response = Response()
+        response.url = url
+        response.status_code = 200 if upgraded else 404
+        response._content = json.dumps(
+            {"status": "ok", "data": {"serial": disk["serial"], "wwn": disk["wwn"]}}
+            if upgraded
+            else {"error": "Not found"}
+        ).encode()
+        return response
+
+    monkeypatch.setattr("custom_components.proxmox_sensors.api.requests.get", fake_get)
+    client = ProxmoxClient("sidecar.invalid", "fixture")
+    for path in rows:
+        assert await client.get_smart_disk_http(scenario.hass, NODE, path, False) == {
+            "status": "error"
+        }
+    for row in rows.values():
+        scenario.restore(row)
+        state = scenario.hass.states.get(row.entity_id)
+        assert state.state == "unavailable"
+        assert state.attributes.get("restored") is True
+        assert "Serial" not in state.attributes
+
+    upgraded = True
+    context = pve_local_identity_context(scenario.entry)
+    identities, _ = plan_disks(context.identity_id, inventory, {})
+    coordinator_data = scenario.coordinator.data
+    coordinator_data["physical_disk_ids"] = identities
+    coordinator_data["physical_smart"] = {}
+    for path, identifier in identities.items():
+        response = await client.get_smart_disk_http(
+            scenario.hass, NODE, path, False, raise_errors=True
+        )
+        assert response["status"] == "ok"
+        assert smart_identity_matches(inventory[path], response["data"], inventory)
+        coordinator_data["physical_smart"][identifier] = response
+    return instance, rows, identities
+
+
+@pytest.mark.asyncio
+async def test_sidecar_recovery_migrates_three_disks_from_retained_history(
+    scenario, monkeypatch
+):
+    instance, rows, identities = await simulate_sidecar_recovery(scenario, monkeypatch)
+    scenario.coordinator.data["sidecar_compatibility"] = {
+        "status": "compatible",
+        "version": "5.2.4",
+    }
+    # Keep the upstream release feed deterministic and offline.
+    monkeypatch.setattr(SidecarReleaseFeed, "async_refresh", AsyncMock())
+
+    async def setup_selected(hass, entry, add_entities):
+        def add_selected(entities):
+            add_entities(
+                [
+                    entity
+                    for entity in entities
+                    if type(entity) in (ProxmoxDiskSensor, ProxmoxSidecarUpdateSensor)
+                ]
+            )
+
+        await async_setup_entry(hass, entry, add_selected)
+
+    platform = EntityPlatform(
+        hass=scenario.hass,
+        logger=logging.getLogger(__name__),
+        domain="sensor",
+        platform_name=DOMAIN,
+        platform=SimpleNamespace(async_setup_entry=setup_selected),
+        scan_interval=timedelta(seconds=30),
+        entity_namespace=None,
+    )
+    context = pve_local_identity_context(scenario.entry)
+    node_identifier = (DOMAIN, node_device_identifier(context, NODE))
+
+    device_ids = {}
+    for _ in range(2):
+        assert await platform.async_setup_entry(scenario.entry)
+        assert {
+            entity.entity_id
+            for entity in platform.entities.values()
+            if type(entity) is ProxmoxDiskSensor
+        } == {row.entity_id for row in rows.values()}
+        node_devices = [
+            device
+            for device in dr.async_entries_for_config_entry(
+                scenario.devices, scenario.entry.entry_id
+            )
+            if node_identifier in device.identifiers
+        ]
+        updates = [
+            entity
+            for entity in platform.entities.values()
+            if type(entity) is ProxmoxSidecarUpdateSensor
+        ]
+        assert len(node_devices) == len(updates) == 1
+        assert scenario.registry.async_get(updates[0].entity_id).device_id == (
+            node_devices[0].id
+        )
+
+        for path, row in rows.items():
+            state = scenario.hass.states.get(row.entity_id)
+            serial = scenario.coordinator.data["disks"][path]["serial"]
+            assert float(state.state) == 119.24
+            assert (
+                state.attributes["Serial"] == state.attributes["SMART Serial"] == serial
+            )
+            migrated = scenario.registry.async_get(row.entity_id)
+            assert migrated.id == row.id
+            assert migrated.config_entry_id == row.config_entry_id
+            assert migrated.unique_id == capacity_unique_id(identities[path])
+            assert migrated.name == row.name
+            assert migrated.options["sensor"]["display_precision"] == 3
+            disk_device = scenario.devices.async_get(migrated.device_id)
+            assert disk_device.via_device_id == node_devices[0].id
+            assert (DOMAIN, identities[path]) in disk_device.identifiers
+            assert disk_device.id == device_ids.setdefault(path, disk_device.id)
+        assert len(set(device_ids.values())) == len(rows)
+        await platform.async_reset()
+
+    for path, row in rows.items():
+        history = await instance.async_add_executor_job(
+            get_last_state_changes, scenario.hass, 20, row.entity_id
+        )
+        assert any(
+            state.last_updated < utcnow() - timedelta(days=7)
+            and state.attributes.get("Serial")
+            == scenario.coordinator.data["disks"][path]["serial"]
+            for state in history[row.entity_id]
+        )
 
 
 @pytest.mark.asyncio

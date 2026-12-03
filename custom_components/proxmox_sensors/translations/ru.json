@@ -627,7 +627,7 @@
       "proxmox_node": {
         "name": "Статус узла"
       },
-      "sidecar_status": {"name": "Sidecar Status"},
+      "sidecar_status": {"name": "Sidecar Status", "state_attributes": {"sensors_status": {"name": "Состояние интерфейса датчиков"}, "smart_status": {"name": "Состояние интерфейса SMART"}, "memory_status": {"name": "Состояние интерфейса памяти"}, "mounts_status": {"name": "Состояние интерфейса точек монтирования"}, "sidecar_version": {"name": "Версия сайдкара"}, "sidecar_minimum_version": {"name": "Минимальная версия сайдкара"}, "sidecar_compatibility": {"name": "Совместимость сайдкара"}}}, "sidecar_update": {"name": "Обновление сайдкара", "state": {"no": "Нет", "yes": "Да", "unknown": "Неизвестно"}, "state_attributes": {"installed_version": {"name": "Установленная версия"}, "latest_version": {"name": "Последняя стабильная версия"}}},
       "replication_jobs": {"name": "Replication Jobs"},
       "replication_status": {"name": "Replication Status"},
       "replication_last_sync": {"name": "Replication {job_id} Last Replication"},
@@ -748,6 +748,7 @@
     }
   },
   "selector": {"platform_type": {"options": {"pve": "Proxmox VE", "pbs": "Proxmox Backup Server", "cluster": "Кластер Proxmox", "pdm": "Proxmox Datacenter Manager"}}, "cluster_scope_action": {"options": {"keep": "Сохранить связь с кластером", "independent": "Независимо — без миграции сущностей VM/LXC между узлами"}}},
+  "issues": {"sidecar_incompatible": {"title": "Требуется обновить сайдкар на {node}", "description": "Сайдкар на {node} не поддерживает версию или функцию SMART для отдельных дисков, необходимую для этой установки. Обновите его по официальной инструкции; уведомление исчезнет после подтверждения совместимости."}},
   "services": {
     "create_vzdump_backup": {
       "name": "Proxmox: Запустить резервное копирование",

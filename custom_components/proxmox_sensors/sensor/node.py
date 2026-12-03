@@ -2,6 +2,8 @@
 
 from .base import ProxmoxBaseSensor, same_node
 from ..const import DOMAIN
+from ..logic.sidecar_compat import MIN_SIDECAR_VERSION
+from ..logic.sidecar_releases import sidecar_update_available
 from ..logic.pve_local_identity import (
     coordinator_pve_local_identity_context,
     mounted_disks_identifier,
@@ -62,11 +64,65 @@ class ProxmoxSidecarStatusSensor(ProxmoxBaseSensor):
 
     @property
     def extra_state_attributes(self):
-        health = (self.coordinator.data or {}).get("sidecar_health", {})
+        data = self.coordinator.data or {}
+        health = data.get("sidecar_health", {})
+        compat = data.get("sidecar_compatibility", {})
         return {
             f"{endpoint}_status": health.get(endpoint, {}).get("status", "unknown")
             for endpoint in ("sensors", "smart", "memory", "mounts")
+        } | {
+            "sidecar_version": compat.get("version"),
+            "sidecar_minimum_version": MIN_SIDECAR_VERSION,
+            "sidecar_compatibility": compat.get("status", "unknown"),
         }
+
+
+class ProxmoxSidecarUpdateSensor(ProxmoxBaseSensor):
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = ["no", "yes", "unknown"]
+    _attr_entity_registry_enabled_default = True
+    _attr_entity_registry_visible_default = True
+    _attr_icon = "mdi:package-up"
+
+    def __init__(self, coordinator, node, device, feed):
+        super().__init__(
+            coordinator, "sidecar_update", None, None,
+            f"proxmox_node_{node}_sidecar_update", node,
+        )
+        self._attr_translation_key = "sidecar_update"
+        self.device_entry = device
+        self.feed = feed
+
+    @property
+    def device_info(self):
+        return None
+
+    @property
+    def installed_version(self):
+        compatibility = (self.coordinator.data or {}).get("sidecar_compatibility", {})
+        status = compatibility.get("status")
+        if status in ("legacy_compatible", "legacy_incompatible"):
+            return "Legacy"
+        if status in ("compatible", "outdated"):
+            return compatibility.get("version")
+        return None
+
+    def _get_value(self):
+        installed = self.installed_version
+        if installed is None or self.feed.latest_version is None:
+            return "unknown"
+        return "yes" if sidecar_update_available(installed, self.feed.latest_version) else "no"
+
+    @property
+    def extra_state_attributes(self):
+        return {
+            "installed_version": self.installed_version,
+            "latest_version": self.feed.latest_version,
+        }
+
+    async def async_added_to_hass(self):
+        await super().async_added_to_hass()
+        self.async_on_remove(self.feed.subscribe(self.async_write_ha_state))
 
 
 class ProxmoxNodeSensor(ProxmoxBaseSensor):

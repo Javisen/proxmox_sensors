@@ -34,6 +34,7 @@ from ..logic.guest_identity import resolve_legacy_guest_identity
 from ..logic.guest_identity_diagnostics import warn_ambiguous_guest
 from ..logic.pve_local_identity import (
     coordinator_pve_local_identity_context,
+    local_entity_unique_id,
     mounted_disks_identifier,
     node_device_identifier,
     storage_device_identifier,
@@ -80,7 +81,9 @@ from .node import (
     ProxmoxNodeMountedDisksSensor,
     ProxmoxStoragesSensor,
     ProxmoxSidecarStatusSensor,
+    ProxmoxSidecarUpdateSensor,
 )
+from ..sidecar_releases import SidecarReleaseFeed
 
 from .cluster import (
     ProxmoxBackupJobsSensor,
@@ -891,6 +894,54 @@ _CPU_SENSOR_KEYS = [
 ]
 
 
+def _prepare_sidecar_update_sensor(hass, entry, coordinator, node, device):
+    registry = er.async_get(hass)
+    context = coordinator_pve_local_identity_context(coordinator)
+    server_id = entry.data.get("server_id", "default").lower()
+    update_uid = local_entity_unique_id(
+        context, server_id, f"proxmox_node_{node}_sidecar_update"
+    )
+    status_uid = local_entity_unique_id(
+        context, server_id, f"proxmox_node_{node}_sidecar_status"
+    )
+    sensor_id = registry.async_get_entity_id("sensor", DOMAIN, update_uid)
+    sensor_row = registry.async_get(sensor_id) if sensor_id else None
+    status_id = registry.async_get_entity_id("sensor", DOMAIN, status_uid)
+    status_row = registry.async_get(status_id) if status_id else None
+    desired_id = f"sensor.1_node_{node.lower()}_sidecar_update"
+    collision = registry.async_get(desired_id)
+    if (
+        (sensor_row and (sensor_row.config_entry_id != entry.entry_id
+                         or sensor_row.device_id not in (None, device.id)))
+        or (status_row and (status_row.config_entry_id != entry.entry_id
+                          or status_row.device_id not in (None, device.id)))
+        or (collision and (sensor_row is None or collision.id != sensor_row.id))
+    ):
+        _LOGGER.warning("Conflicting Sidecar Update sensor identity for %s", node)
+        return False
+
+    old_id = registry.async_get_entity_id("update", DOMAIN, update_uid)
+    old_row = registry.async_get(old_id) if old_id else None
+    default_ids = {
+        f"update.1_node_{node.lower()}",
+        f"update.1_node_{node.lower()}_sidecar_update",
+    }
+    if old_row is not None:
+        if (
+            old_row.config_entry_id != entry.entry_id
+            or old_row.entity_id not in default_ids
+            or old_row.device_id not in (None, device.id)
+            or any((old_row.name, old_row.icon, old_row.area_id, old_row.labels,
+                    old_row.disabled_by, old_row.hidden_by))
+        ):
+            _LOGGER.warning("Preserving customized or ambiguous experimental Sidecar Update entity %s", old_id)
+        else:
+            registry.async_remove(old_id)
+    if sensor_row and sensor_row.device_id is None:
+        registry.async_update_entity(sensor_id, device_id=device.id)
+    return True
+
+
 async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
 ):
@@ -963,6 +1014,7 @@ async def async_setup_entry(
     entities = []
     physical_disk_ids = {}
     protected_physical_devices = set()
+    node_device = None
     storage_entity_groups = {}
     c_data = coordinator.data
 
@@ -984,7 +1036,7 @@ async def async_setup_entry(
         node_identifier = node_device_identifier(local_identity, node)
 
         # Create BOTH devices BEFORE entities
-        device_registry.async_get_or_create(
+        node_device = device_registry.async_get_or_create(
             config_entry_id=entry.entry_id,
             identifiers={(DOMAIN, node_identifier)},
             manufacturer="Proxmox",
@@ -1002,9 +1054,6 @@ async def async_setup_entry(
             name=f"6. Mounted Disks: {node}",
         )
 
-        node_device = device_for_entry(
-            device_registry, (DOMAIN, node_identifier), config_entry_id=entry.entry_id
-        )
         physical_disk_ids, protected_physical_devices = await async_reconcile_physical_registry(
             hass, entry, coordinator, node, enable_physical_disks
         )
@@ -1015,6 +1064,12 @@ async def async_setup_entry(
             sync_controls()
         if node_device is not None:
             entities.append(ProxmoxSidecarStatusSensor(coordinator, node, node_device))
+            if _prepare_sidecar_update_sensor(hass, entry, coordinator, node, node_device):
+                feed = hass.data[DOMAIN].get("_sidecar_release_feed")
+                if feed is None:
+                    feed = SidecarReleaseFeed(hass)
+                    hass.data[DOMAIN]["_sidecar_release_feed"] = feed
+                entities.append(ProxmoxSidecarUpdateSensor(coordinator, node, node_device, feed))
 
         # ========NODES LIST SENSOR========
         if server_type == "PVE" and enable_nodes_list:
@@ -1540,6 +1595,9 @@ async def async_setup_entry(
 
     devices = dr.async_entries_for_config_entry(dev_reg, entry.entry_id)
     for device in devices:
+        if node_device is not None and device.id == node_device.id:
+            # Sidecar sensors attach to this device when the platform adds them.
+            continue
         if device.id in protected_physical_devices:
             continue
         if server_type == "PBS" and not coordinator.last_update_success:

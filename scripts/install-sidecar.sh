@@ -67,13 +67,33 @@ PY
   echo "Invalid IP list. Please try again."
 done
 
+if ! command -v sensors >/dev/null 2>&1; then
+  echo "Installing lm-sensors for the /sensors endpoint..."
+  apt-get update
+  DEBIAN_FRONTEND=noninteractive apt-get install -y lm-sensors
+fi
+
 install -d -m 0755 "${CONFIG_DIR}"
-printf 'ALLOWED_IPS=%s\n' "${ALLOWED_INPUT// /}" > "${CONFIG_PATH}"
+python3 - "${CONFIG_PATH}" "${ALLOWED_INPUT// /}" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+lines = [line for line in lines if line.strip().split("=", 1)[0].strip() != "ALLOWED_IPS"]
+lines.append(f"ALLOWED_IPS={sys.argv[2]}")
+path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+PY
 chmod 0644 "${CONFIG_PATH}"
 
 echo "Downloading Sidecar..."
-curl -fsSL "${REPO_RAW}/pve-sensors-api.py" -o "${SIDECAR_PATH}"
-chmod 0755 "${SIDECAR_PATH}"
+SIDECAR_DOWNLOAD="$(mktemp "${SIDECAR_PATH}.XXXXXX")"
+trap 'rm -f -- "${SIDECAR_DOWNLOAD}"' EXIT
+curl -fsSL "${REPO_RAW}/pve-sensors-api.py" -o "${SIDECAR_DOWNLOAD}"
+python3 -c 'import ast, pathlib, sys; ast.parse(pathlib.Path(sys.argv[1]).read_text())' "${SIDECAR_DOWNLOAD}"
+chmod 0755 "${SIDECAR_DOWNLOAD}"
+mv -f -- "${SIDECAR_DOWNLOAD}" "${SIDECAR_PATH}"
+trap - EXIT
 
 cat > "${SERVICE_PATH}" <<'EOF'
 [Unit]
@@ -105,6 +125,7 @@ if systemctl is-active --quiet pve-sensors.service; then
   echo "Sidecar installed/updated successfully."
   echo "Allowed IP(s): ${ALLOWED_INPUT// /}"
   echo "Listening port: 9000"
+  echo "Sidecar version: $(python3 "${SIDECAR_PATH}" --version)"
 else
   echo
   echo "Sidecar failed to start."

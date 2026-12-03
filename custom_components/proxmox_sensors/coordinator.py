@@ -5,6 +5,7 @@ import asyncio
 import requests
 from datetime import timedelta, datetime, timezone
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.helpers import issue_registry as ir
 
 from .const import DOMAIN, CONF_NODE, CONF_PLATFORM_TYPE
 from .api import AuthenticationError, CannotConnect, PermissionError as ProxmoxPermissionError
@@ -21,6 +22,8 @@ from .logic.guest_selection import (
 )
 from .logic.pdm import build_pdm_remotes, merge_pdm_sections, merge_pdm_updates
 from .logic.smart_cache import SmartCache
+from .logic.sidecar_status import apply_endpoint_enablement, overall_sidecar_status
+from .logic.sidecar_compat import sync_sidecar_repair
 from .logic.disk_smart import DiskSmartSchedule, preferences as disk_smart_preferences
 from .logic.physical_disks import (
     BINDINGS_KEY,
@@ -197,6 +200,9 @@ async def create_proxmox_coordinator(hass, entry, client):
         for endpoint in sidecar_endpoints.values()
     }
     _sidecar_cycle_status = {}
+    _sidecar_compat = {"status": "unknown", "version": None}
+    _sidecar_compat_next = {"time": 0.0}
+    _sidecar_repair = {"active": None}
 
     async def sidecar_task(endpoint, coro_func, *args):
         """Observe the existing call without changing its result or exceptions."""
@@ -1070,6 +1076,7 @@ async def create_proxmox_coordinator(hass, entry, client):
                                     hass, node, path, protect, True,
                                 ) for path, _, protect, _ in requests
                             ), return_exceptions=True)
+                            smart_batch_statuses = set()
                             for (path, identifier, _, generation), response in zip(requests, responses):
                                 if (generation != disk_smart_schedule.generation.get(identifier, 0)
                                         or not disk_smart_preferences(
@@ -1083,12 +1090,27 @@ async def create_proxmox_coordinator(hass, entry, client):
                                         result["disks"],
                                     ):
                                         response = {"status": "error"}
+                                if isinstance(response, Exception):
+                                    smart_batch_statuses.add("error")
+                                elif isinstance(response, dict) and response.get("status") in ("error", "unsupported"):
+                                    smart_batch_statuses.add(response["status"])
                                 disk_smart_schedule.accept_if_current(
                                     identifier,
                                     {"status": "error"} if isinstance(response, Exception) else response,
                                     asyncio.get_running_loop().time(),
                                     datetime.now(timezone.utc).timestamp(),
                                     generation, True,
+                                )
+                            if smart_batch_statuses:
+                                status = "error" if "error" in smart_batch_statuses else "unsupported"
+                                _sidecar_health["smart"]["status"] = status
+                                _sidecar_health["smart"]["consecutive_failures"] += 1
+                                _sidecar_health["smart"]["error_type"] = (
+                                    "SMARTReadError" if status == "error" else "SMARTUnsupported"
+                                )
+                                _sidecar_health["smart"]["last_error"] = (
+                                    "One or more SMART disk reads failed" if status == "error"
+                                    else "SMART standby protection is unsupported"
                                 )
                         wall_now = datetime.now(timezone.utc).timestamp()
                         for identifier in identities.values():
@@ -1208,14 +1230,44 @@ async def create_proxmox_coordinator(hass, entry, client):
                             )
                             _mark_cleanup_confirmed(result, "hardware")
 
+                    now = asyncio.get_running_loop().time()
+                    smart_disk_active = bool(
+                        enable_physical_disks
+                        and any(
+                            disk_smart_preferences(
+                                entry.options, identifier, smart_refresh_interval,
+                                enable_smart_monitoring,
+                            )["enabled"]
+                            for identifier in identities.values()
+                        )
+                    )
+                    apply_endpoint_enablement(_sidecar_health, {
+                        "sensors": enable_lm_sensors,
+                        "memory": enable_memory_monitoring,
+                        "smart": smart_disk_active or bool(
+                            not enable_physical_disks and enable_smart_monitoring
+                        ),
+                    })
+                    if now >= _sidecar_compat_next["time"] and hasattr(
+                        client, "get_sidecar_compatibility_http"
+                    ):
+                        requires_smart_disk = smart_disk_active
+                        _sidecar_compat.update(
+                            await client.get_sidecar_compatibility_http(
+                                hass, requires_smart_disk,
+                            )
+                        )
+                        _sidecar_compat_next["time"] = now + 600
+                        _sidecar_repair["active"] = sync_sidecar_repair(
+                            hass, ir, DOMAIN, entry.entry_id, node,
+                            _sidecar_compat["status"], _sidecar_repair["active"],
+                        )
+                    result["sidecar_compatibility"] = dict(_sidecar_compat)
                     result["sidecar_health"] = {
                         endpoint: dict(health) for endpoint, health in _sidecar_health.items()
                     }
-                    statuses = set(_sidecar_cycle_status.values())
-                    result["sidecar_status"] = (
-                        "unknown" if not statuses else
-                        "ok" if statuses == {"ok"} else
-                        "error" if statuses == {"error"} else "degraded"
+                    result["sidecar_status"] = overall_sidecar_status(
+                        _sidecar_health, _sidecar_compat["status"],
                     )
                     _LOGGER.debug("Sidecar health node=%s global=%s consulted=%s",
                                   node, result["sidecar_status"], _sidecar_cycle_status)

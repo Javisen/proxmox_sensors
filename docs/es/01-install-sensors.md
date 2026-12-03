@@ -69,15 +69,21 @@ Solo las direcciones IP especificadas podrán acceder al Hardware Sidecar.
 
 > **Nota:** Si el Sidecar ya está instalado, ejecuta de nuevo el mismo comando para actualizar la instalación existente y configurar las direcciones IP autorizadas de Home Assistant.
 
+El instalador instala `lm-sensors` si falta y conserva la configuración existente del Sidecar al actualizar la lista de IP autorizadas. SMART sigue necesitando `smartmontools`, como se indica arriba.
+
 ## 5. Comprobar el Sidecar
 
 Comprueba el estado del servicio Sidecar:
 
 ```bash
 systemctl status pve-sensors.service
+python3 /usr/local/bin/pve-sensors-api.py --version
 ```
 
 El servicio debería aparecer como `active (running)`.
+El comando de versión muestra la versión propia del Sidecar sin iniciar el servicio ni consultar discos. Tras actualizar, comprueba los atributos de versión y compatibilidad del sensor **Sidecar Status** en Home Assistant.
+
+Cada nodo PVE dispone además del sensor **Actualización del sidecar** en la sección Sensores de su dispositivo de nodo existente, junto a Sidecar Status. Su estado se muestra como **No** o **Sí** en español e incluye como atributos las versiones instalada y estable disponible. Compara la versión instalada con la última versión estable del [manifiesto oficial](https://github.com/Javisen/proxmox_sensors/blob/main/scripts/sidecar-versions.json) y utiliza la versión estable conocida localmente como respaldo cuando el manifiesto no está disponible. Conserva la última versión remota válida si el manifiesto deja de estar disponible. Un sidecar sin versionado aparece como **Legacy** y muestra **Sí** en el dashboard cuando se conoce una versión estable de referencia. Una versión instalada superior nunca ofrece una instalación anterior. La disponibilidad solo queda desconocida cuando no puede determinarse la versión instalada del sidecar. Ejecuta manualmente el instalador anterior para actualizar el nodo. Los avisos de compatibilidad permanecen en Reparaciones de Home Assistant con independencia de la disponibilidad de actualización.
 ---
 
 ## 6. Qué hace V5 si falla el sidecar

@@ -1,6 +1,11 @@
 import type { Locale } from "./config";
 
 export const spanishPageTranslations: Record<string, string> = {
+  "Sidecar Update": "Actualización del sidecar",
+  "No / Yes / Unknown": "No / Sí / Desconocido",
+  "Whether a newer stable sidecar version is available for this PVE node. Legacy sidecars report Yes when a stable version is known.": "Indica si hay una versión estable del sidecar más reciente para este nodo PVE. Los sidecars Legacy muestran Sí cuando se conoce una versión estable.",
+  "Installed version": "Versión instalada",
+  "Latest stable version": "Última versión estable",
   Home: "Inicio",
   Documentation: "Documentación",
   Development: "Desarrollo",

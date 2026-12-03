@@ -627,7 +627,7 @@
       "proxmox_node": {
         "name": "Knooppuntstatus"
       },
-      "sidecar_status": {"name": "Sidecar Status"},
+      "sidecar_status": {"name": "Sidecar Status", "state_attributes": {"sensors_status": {"name": "Status van sensoreindpunt"}, "smart_status": {"name": "Status van SMART-eindpunt"}, "memory_status": {"name": "Status van geheugeneindpunt"}, "mounts_status": {"name": "Status van koppelpunteindpunt"}, "sidecar_version": {"name": "Sidecar-versie"}, "sidecar_minimum_version": {"name": "Minimale sidecar-versie"}, "sidecar_compatibility": {"name": "Sidecar-compatibiliteit"}}}, "sidecar_update": {"name": "Sidecar-update", "state": {"no": "Nee", "yes": "Ja", "unknown": "Onbekend"}, "state_attributes": {"installed_version": {"name": "Geïnstalleerde versie"}, "latest_version": {"name": "Nieuwste stabiele versie"}}},
       "replication_jobs": {"name": "Replication Jobs"},
       "replication_status": {"name": "Replication Status"},
       "replication_last_sync": {"name": "Replication {job_id} Last Replication"},
@@ -748,6 +748,7 @@
     }
   },
   "selector": {"platform_type": {"options": {"pve": "Proxmox VE", "pbs": "Proxmox Backup Server", "cluster": "Proxmox-cluster", "pdm": "Proxmox Datacenter Manager"}}, "cluster_scope_action": {"options": {"keep": "Gekoppeld blijven aan het cluster", "independent": "Onafhankelijk — geen migratie van VM/LXC-entiteiten tussen knooppunten"}}},
+  "issues": {"sidecar_incompatible": {"title": "Sidecar-update vereist op {node}", "description": "De sidecar op {node} mist de versie of SMART-functionaliteit per schijf die voor deze installatie vereist is. Werk deze bij volgens de officiële installatiehandleiding; de melding verdwijnt zodra de compatibiliteit is bevestigd."}},
   "services": {
     "create_vzdump_backup": {
       "name": "Proxmox: Backup starten",

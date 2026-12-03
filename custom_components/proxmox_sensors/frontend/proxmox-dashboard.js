@@ -553,16 +553,16 @@ const moreInfoRow = miniPanelLink;
 function buildDiagnosticsBlock(group, basePath, diskPaths, sidecarPath) {
   const temperatures = new Set(blockRefs(group, 'temperatures').map(({ref}) => ref.entity_id)), seen = new Set();
   const items = blockRefs(group, 'diagnostics').filter(({resource, ref}) => {
-    if (!['sidecar', 'zfs', 'disks'].includes(ref.metric) || temperatures.has(ref.entity_id)) return false;
-    const key = `${ref.metric}:${resource.resource_id || ref.entity_id}`;
+    if (!['sidecar', 'sidecar_update', 'zfs', 'disks'].includes(ref.metric) || temperatures.has(ref.entity_id)) return false;
+    const key = `${ref.metric === 'sidecar_update' ? 'sidecar' : ref.metric}:${resource.resource_id || ref.entity_id}`;
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
   });
   return rowsCard('Diagnostics', items.map(({resource, ref}) => {
-    const title = ref.metric === 'sidecar' ? 'Sidecar' : ref.metric === 'zfs' ? `ZFS · ${logicalName(resource, 'zfs', 'Pool')}` : diagnosticsDiskName(resource);
+    const title = ['sidecar', 'sidecar_update'].includes(ref.metric) ? 'Sidecar' : ref.metric === 'zfs' ? `ZFS · ${logicalName(resource, 'zfs', 'Pool')}` : diagnosticsDiskName(resource);
     const content = `${icon(ref.metric === 'disks' ? 'mdi:harddisk' : ref.metric === 'zfs' ? 'mdi:database-check' : 'mdi:connection')}<span>${text(title)}</span><span>${ref.metric === 'disks' ? withUnit(ref) : statusValue(ref)}</span>`;
-    return ref.metric === 'sidecar' && sidecarPath
+    return ['sidecar', 'sidecar_update'].includes(ref.metric) && sidecarPath
       ? `<a title="Sidecar" href="${basePath}/${sidecarPath}">${content}${chevron}</a>`
       : ref.metric === 'disks' && diskPaths?.has(resource.resource_id)
       ? `<a title="Disk" href="${basePath}/${diskPaths.get(resource.resource_id)}">${content}${chevron}</a>`
@@ -644,8 +644,21 @@ function hardwareName(resource, ref, group, hass) {
     .replace(bareNode, '').trim() || candidate.trim();
 }
 
+const SIDECAR_UPDATE_ANSWERS = {
+  en: ['Yes', 'No'], es: ['Sí', 'No'], de: ['Ja', 'Nein'],
+  fr: ['Oui', 'Non'], it: ['Sì', 'No'], nl: ['Ja', 'Nee'],
+  pt: ['Sim', 'Não'], ru: ['Да', 'Нет'], uk: ['Так', 'Ні'],
+  zh: ['是', '否'],
+};
+
+function sidecarUpdateAnswers(hass) {
+  const language = String(hass.locale?.language || hass.language || 'en').toLowerCase().split(/[-_]/)[0];
+  return SIDECAR_UPDATE_ANSWERS[language] || SIDECAR_UPDATE_ANSWERS.en;
+}
+
 function sidecarDetailCard(group, hass) {
   const sidecar = blockRefs(group, 'diagnostics').find(({ref}) => ref.metric === 'sidecar')?.ref;
+  const sidecarUpdate = blockRefs(group, 'diagnostics').find(({ref}) => ref.metric === 'sidecar_update')?.ref;
   const seen = new Set();
   const hardware = [...blockRefs(group, 'temperatures'), ...blockRefs(group, 'diagnostics')]
     .filter(({ref}) => ref.metric === 'temperature' || ref.metric === 'hardware')
@@ -671,9 +684,12 @@ function sidecarDetailCard(group, hass) {
     }).join('');
     return `{% if ${items.map(({ref}) => available(ref)).join(' or ')} %}<h3>${category}</h3><nav>${rows}</nav>{% endif %}`;
   }).join('');
-  const status = sidecar ? `<h3>Sidecar</h3><nav><article>${icon('mdi:connection')}<span>Status</span><span>${statusValue(sidecar)}</span></article></nav>` : '';
+  const version = sidecar ? `{% set v = state_attr(${JSON.stringify(sidecar.entity_id)}, 'sidecar_version') %}{% set c = state_attr(${JSON.stringify(sidecar.entity_id)}, 'sidecar_compatibility') %}{% set installed = ${sidecarUpdate ? `state_attr(${JSON.stringify(sidecarUpdate.entity_id)}, 'installed_version')` : 'none'} %}{{ (v if v else 'Legacy' if c in ['legacy_compatible', 'legacy_incompatible'] else installed if installed else 'Unknown') | e }}` : sidecarUpdate ? `{{ (state_attr(${JSON.stringify(sidecarUpdate.entity_id)}, 'installed_version') or 'Unknown') | e }}` : 'Unknown';
+  const [yes, no] = sidecarUpdateAnswers(hass);
+  const update = sidecarUpdate ? `{% set u = states(${JSON.stringify(sidecarUpdate.entity_id)}) | lower %}{% set label = ${JSON.stringify(yes)} if u == 'yes' else ${JSON.stringify(no)} if u == 'no' else '—' %}{% set color = '#ffca28' if u == 'yes' else '#4cc653' if u == 'no' else '#a6b0b9' %}<font color="{{ color }}">{{ label | e }}</font>` : '<font color="#a6b0b9">—</font>';
+  const status = sidecar || sidecarUpdate ? `<h3>Sidecar</h3><nav>${sidecar ? `<article>${icon('mdi:connection')}<span>Status</span><span>${statusValue(sidecar)}</span></article>` : ''}<article>${icon('mdi:tag-outline')}<span>Sidecar Version</span><span>${version}</span></article><article>${icon('mdi:package-up')}<span>Sidecar Update</span><span>${update}</span></article></nav>` : '';
   return pveMarkdown('Hardware Monitoring', `<p><strong>Node ${text(group.node || group.entry_id)}</strong></p>${status}${sections}`,
-    [...(sidecar ? [sidecar] : []), ...hardware.map(({ref}) => ref)], 'mdi:chip',
+    [...(sidecar ? [sidecar] : []), ...(sidecarUpdate ? [sidecarUpdate] : []), ...hardware.map(({ref}) => ref)], 'mdi:chip',
     `section { min-height: 0; } section > p { color: #b7c2cc; margin: 0 0 18px; overflow-wrap: anywhere; }
       section > h3 { color: #fff; font-size: 1.1em; margin: 20px 0 10px; }
       section > nav > article { grid-template-columns: 20px minmax(0, 1fr) minmax(0, 1fr); }
@@ -1140,7 +1156,7 @@ export function generateDashboard(payload, config = {}, basePath = null, hass = 
       }
       if (family === "pve") {
         const diskPaths = opts.show_diagnostics ? diskSubviewPaths(group, hass) : new Map();
-        const sidecar = opts.show_diagnostics && blockRefs(group, 'diagnostics').some(({ref}) => ref.metric === 'sidecar');
+        const sidecar = opts.show_diagnostics && blockRefs(group, 'diagnostics').some(({ref}) => ['sidecar', 'sidecar_update'].includes(ref.metric));
         const sidecarPath = sidecar ? sidecarSubviewPath(group) : null;
         if ((diskPaths.size || sidecarPath) && !basePath) throw new Error("Open this strategy in its Lovelace dashboard to resolve subview navigation");
         if (sidecarPath) subviews.set(sidecarPath, darkView({title: `${group.node || group.entry_id} · Hardware Monitoring`,

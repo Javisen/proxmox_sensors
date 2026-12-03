@@ -21,7 +21,7 @@ _ORDER = ("health", "status", "cpu", "memory", "swap", "rootfs", "load", "iowait
           "ksm", "score", "cpu_usage", "memory_usage", "memory_used", "memory_total",
           "disk_usage", "disk_used", "disk_total", "uptime", "usage", "total", "used", "free",
           "replication_jobs", "replication_status", "duration", "last_sync", "next_sync")
-_DIAGNOSTICS = ("sidecar", "smart", "zfs", "disks", "mounted_disks", "hardware", "system")
+_DIAGNOSTICS = ("sidecar", "sidecar_update", "smart", "zfs", "disks", "mounted_disks", "hardware", "system")
 
 
 def _metric_order(reference):
@@ -96,6 +96,7 @@ def build_pve_dashboard_model(inventory, layout=None):
                 # Exact integration-owned sidecar identity, not a name search.
                 node = re.escape((entry.get("node") or "").lower())
                 sidecar = re.fullmatch(r"pve_.+_proxmox_node_" + node + "_sidecar_status", uid)
+                sidecar_update = re.fullmatch(r"pve_.+_proxmox_node_" + node + "_sidecar_update", uid)
                 if family == "replication":
                     cluster = re.escape(resource.get("cluster_id") or "")
                     job = re.fullmatch(r"pve_cluster_" + cluster + r"_replication_([0-9]+-.+)_(duration|last_sync|next_sync)", uid)
@@ -134,6 +135,8 @@ def build_pve_dashboard_model(inventory, layout=None):
                     add("tasks", resource, entity, key)
                 elif sidecar and family == "sidecar":
                     add("diagnostics", resource, entity, "sidecar")
+                elif sidecar_update and family == "sidecar" and entity["domain"] == "sensor":
+                    add("diagnostics", resource, entity, "sidecar_update")
                 elif kind == "disks":
                     if (key == "disk_size" or uid.endswith("_capacity")
                             or ("_proxmox_disk_" in uid and uid.endswith("_v1"))):
