@@ -102,7 +102,9 @@ from .hardware import ProxmoxHardwareSensor, detect_sensor_type, hba_roc_name
 
 # Physical Disks
 from .disks import ProxmoxDiskSensor, ProxmoxDiskSmartSensor
-from ..logic.physical_registry import reconcile_physical_registry
+from ..logic.physical_registry import (
+    async_reconcile_physical_registry, device_for_entry, device_has_children,
+)
 from ..logic.physical_disk_metrics import (
     owned_percentage_row, percentage_used_available, percentage_used_obsolete,
 )
@@ -801,12 +803,7 @@ def _setup_storage_reconciliation(hass, entry, coordinator, node, storage_groups
                 rows = er.async_entries_for_device(
                     registry, device.id, include_disabled_entities=True
                 )
-                children = dr.async_entries_for_parent_device(devices, device.id)
-                referenced = any(
-                    other.via_device_id == device.id
-                    for other in devices.async_get_devices()
-                )
-                if not rows and not children and not referenced:
+                if not rows and not device_has_children(devices, device.id):
                     devices.async_remove_device(device.id)
             storage_groups.pop(storage_name, None)
         except Exception:
@@ -1017,6 +1014,7 @@ async def async_setup_entry(
     entities = []
     physical_disk_ids = {}
     protected_physical_devices = set()
+    node_device = None
     storage_entity_groups = {}
     c_data = coordinator.data
 
@@ -1056,7 +1054,7 @@ async def async_setup_entry(
             name=f"6. Mounted Disks: {node}",
         )
 
-        physical_disk_ids, protected_physical_devices = reconcile_physical_registry(
+        physical_disk_ids, protected_physical_devices = await async_reconcile_physical_registry(
             hass, entry, coordinator, node, enable_physical_disks
         )
         hass.data[DOMAIN][entry.entry_id]["physical_disk_ids"] = physical_disk_ids
@@ -1501,8 +1499,8 @@ async def async_setup_entry(
             snapshot = c_data.get("physical_smart", {}).get(identifier, {})
             if not percentage_used_obsolete(kind, snapshot):
                 continue
-            device = dev_reg.async_get_device_by_identifier(
-                (DOMAIN, identifier), config_entry_id=entry.entry_id,
+            device = device_for_entry(
+                dev_reg, (DOMAIN, identifier), config_entry_id=entry.entry_id,
             )
             if device is None:
                 continue
@@ -1515,8 +1513,8 @@ async def async_setup_entry(
     if server_type == "PVE" and cleanup_confirmed.get("storage") is True:
         context = coordinator_pve_local_identity_context(coordinator)
         for storage_name in c_data.get("storage", {}):
-            device = dev_reg.async_get_device_by_identifier(
-                (
+            device = device_for_entry(
+                dev_reg, (
                     DOMAIN,
                     storage_device_identifier(
                         context, str(node).lower(), storage_name
@@ -1597,6 +1595,9 @@ async def async_setup_entry(
 
     devices = dr.async_entries_for_config_entry(dev_reg, entry.entry_id)
     for device in devices:
+        if node_device is not None and device.id == node_device.id:
+            # Sidecar sensors attach to this device when the platform adds them.
+            continue
         if device.id in protected_physical_devices:
             continue
         if server_type == "PBS" and not coordinator.last_update_success:
