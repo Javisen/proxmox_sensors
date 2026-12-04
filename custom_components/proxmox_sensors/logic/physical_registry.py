@@ -52,13 +52,6 @@ def device_for_entry(devices, identifier, config_entry_id):
     return None
 
 
-def device_parent_link(devices, device, identifier):
-    """Return the compatible parent field for DeviceInfo."""
-    if hasattr(devices, "async_get_device_by_identifier"):
-        return {"via_device_id": device.id}
-    return {"via_device": identifier}
-
-
 def device_has_children(devices, device_id):
     """Include separate child entries when supported by the Registry."""
     get_children = getattr(dr, "async_entries_for_parent_device", None)
@@ -244,14 +237,18 @@ async def async_reconcile_physical_registry(hass, entry, coordinator, node, enab
                 "manufacturer": str(disk.get("vendor") or "Proxmox"),
                 "model": model,
             }
-            if node_device is not None:
-                info.update(device_parent_link(devices, node_device, node_identifier))
             if serial := hardware_value(disk.get("serial")):
                 info["serial_number"] = serial
             physical = devices.async_get_or_create(**info)
             protected.add(physical.id)
             if existing is None:
                 created.append(physical.id)
+                if node_device is not None:
+                    linked = devices.async_update_device(
+                        physical.id, via_device_id=node_device.id,
+                    )
+                    if linked is None or linked.via_device_id != node_device.id:
+                        raise DiskIdentityError("Physical disk parent could not be linked")
         for row, path, target in migrations:
             physical = device_for_entry(
                 devices, (DOMAIN, identities[path]), config_entry_id=entry.entry_id,
