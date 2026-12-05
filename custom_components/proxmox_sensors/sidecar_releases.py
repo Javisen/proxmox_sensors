@@ -11,7 +11,6 @@ from homeassistant.helpers.event import async_track_time_interval
 
 from .logic.sidecar_releases import KNOWN_STABLE_VERSION, latest_stable_version
 
-
 _LOGGER = logging.getLogger(__name__)
 MANIFEST_URL = (
     "https://raw.githubusercontent.com/Javisen/proxmox_sensors/"
@@ -32,9 +31,13 @@ class SidecarReleaseFeed:
     def subscribe(self, callback):
         self._listeners.add(callback)
         if self._timer is None:
+
+            async def _refresh(_now):
+                await self.async_refresh()
+
             self._timer = async_track_time_interval(
                 self.hass,
-                lambda _now: self.hass.async_create_task(self.async_refresh()),
+                _refresh,
                 REFRESH_INTERVAL,
             )
             self.hass.async_create_task(self.async_refresh())
