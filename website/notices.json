@@ -37,7 +37,7 @@
       "id": "support-the-project",
       "active": true,
       "level": "info",
-      "title": "☕ <a href=\"https://buymeacoffee.com/javisen\" target=\"_blank\" rel=\"noopener noreferrer\">Support the Project — Buy Me a Coffee</a>",
+      "title": "☕ Support the Project",
       "message": "Proxmox Extended Sensors is free and open-source and will remain so. If you enjoy the integration and would like to support its continued development, maintenance and new features, you can buy me a coffee! https://buymeacoffee.com/javisen — Thank you for your support! ❤️",
       "es": {
         "title": "☕ Apoya el proyecto",
