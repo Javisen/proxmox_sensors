@@ -32,17 +32,6 @@
         "title": "Mejoras en la monitorización SMART y migración de discos",
         "message": "Las últimas actualizaciones mejoran la precisión de la monitorización SMART, la fiabilidad del estado del sidecar y la migración de discos físicos. Ahora se utiliza el historial de Recorder de Home Assistant cuando es necesario para identificar de forma segura los discos antiguos, conservando las entidades existentes, el historial y las estadísticas a largo plazo."
       }
-    },
-    {
-      "id": "support-the-project",
-      "active": true,
-      "level": "info",
-      "title": "☕ Support the Project",
-      "message": "Proxmox Extended Sensors is free and open-source and will remain so. If you enjoy the integration and would like to support its continued development, maintenance and new features, you can buy me a coffee! https://buymeacoffee.com/javisen — Thank you for your support! ❤️",
-      "es": {
-        "title": "☕ Apoya el proyecto",
-        "message": "Proxmox Extended Sensors es gratuito y de código abierto, y seguirá siéndolo. Si disfrutas de la integración y quieres apoyar su desarrollo, mantenimiento y nuevas funcionalidades, ¡puedes invitarme a un café! https://buymeacoffee.com/javisen — ¡Gracias por tu apoyo! ❤️"
-      }
     }
   ]
 }

@@ -73,6 +73,16 @@ const externalLabel = ` (${ui(language, "shell.opensNewTab")})`;
         );
       })}
     </ul>
+    <a
+      class="support-link"
+      href="https://buymeacoffee.com/javisen"
+      target="_blank"
+      rel="noopener noreferrer"
+    >
+      <span aria-hidden="true">☕</span>
+      <span>{ui(language, "nav.buyMeACoffee")}</span>
+      <span class="visually-hidden">{externalLabel}</span>
+    </a>
   </nav>
   <LanguageSwitcher locale={language} />
 </div>

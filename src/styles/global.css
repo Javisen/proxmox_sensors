@@ -219,6 +219,28 @@ a {
   color: var(--accent-proxmox);
 }
 
+.support-link {
+  display: flex;
+  min-height: 3rem;
+  gap: 0.6rem;
+  align-items: center;
+  justify-content: center;
+  padding: 0.65rem 0.85rem;
+  margin: 1rem 0.5rem 0;
+  border-radius: var(--radius-small);
+  background: #ffdd00;
+  color: #242424;
+  font-size: 0.9rem;
+  font-weight: 700;
+  text-align: center;
+  text-decoration: none;
+  transition: background-color var(--transition-fast);
+}
+
+.support-link:hover {
+  background: #ffe84a;
+}
+
 .language-switcher {
   display: flex;
   gap: 0.7rem;
