@@ -12,6 +12,17 @@
       }
     },
     {
+      "id": "proxmox-windows",
+      "active": true,
+      "level": "info",
+      "title": "Proxmox Extended Sensors for Windows",
+      "message": "We’re committed to making Proxmox administration and monitoring more accessible to administrators and homelab enthusiasts with a clear, easy-to-use native Windows app.",
+      "es": {
+        "title": "Proxmox Extended Sensors for Windows",
+        "message": "Estamos decididos a acercar la administración y la supervisión de Proxmox a administradores y entusiastas de los homelabs, con una aplicación nativa para Windows, clara y fácil de usar."
+      }
+    },
+    {
       "id": "sidecar-v1.0.0",
       "active": true,
       "level": "info",
