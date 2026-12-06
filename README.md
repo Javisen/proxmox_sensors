@@ -23,6 +23,19 @@
 
 ---
 
+## ☕ Support the Project
+
+Proxmox Extended Sensors is free and open-source.
+
+If you enjoy this integration and would like to support its continued
+development, maintenance, and new features, consider buying me a coffee.
+
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20me%20a%20coffee-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/javisen)
+
+Thank you for your support! ❤️
+
+---
+
 ## 📑 Table of Contents
 
 - [Introduction](#-introduction)
