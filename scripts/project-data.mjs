@@ -119,7 +119,9 @@ async function getJson(fetchImpl, url) {
   });
 
   if (!response.ok) {
-    throw new Error(`Request failed with HTTP ${response.status}`);
+    const remaining = response.headers?.get?.("x-ratelimit-remaining");
+    const rateLimit = remaining === "0" ? " (GitHub rate limit exhausted)" : "";
+    throw new Error(`Request failed with HTTP ${response.status}${rateLimit}`);
   }
 
   return response.json();
