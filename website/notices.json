@@ -16,32 +16,10 @@
       "active": true,
       "level": "info",
       "title": "Proxmox Extended Sensors for Windows",
-      "message": "We’re committed to making Proxmox administration and monitoring more accessible to administrators and homelab enthusiasts with a clear, easy-to-use native Windows app.",
+      "message": "We’re committed to making Proxmox administration and monitoring more accessible to administrators and homelab enthusiasts with a clear, easy-to-use native Windows app. We want tasks such as creating a virtual machine or an LXC container to be guided step by step, so that beginners can complete them without relying on community scripts or struggling with hard-to-understand settings. The application will show the status of your infrastructure and its sensors, helping you spot problems and act in time. We’re also designing a secure way to connect to and monitor remote Proxmox environments.",
       "es": {
         "title": "Proxmox Extended Sensors for Windows",
-        "message": "Estamos decididos a acercar la administración y la supervisión de Proxmox a administradores y entusiastas de los homelabs, con una aplicación nativa para Windows, clara y fácil de usar."
-      }
-    },
-    {
-      "id": "sidecar-v1.0.0",
-      "active": true,
-      "level": "info",
-      "title": "New: Independent Sidecar Versioning",
-      "message": "Starting with V5.2.4, the sidecar has its own independent versioning system. The new Sidecar Update sensor automatically checks whether a newer stable version is available. Compatibility checks and Home Assistant Repairs notifications help keep your installation up to date.",
-      "es": {
-        "title": "Novedad: versionado independiente del sidecar",
-        "message": "Desde la V5.2.4, el sidecar dispone de su propio sistema de versionado independiente. El nuevo sensor Sidecar Update comprueba automáticamente si existe una versión estable más reciente. Las comprobaciones de compatibilidad y las notificaciones de reparación de Home Assistant ayudan a mantener tu instalación actualizada."
-      }
-    },
-    {
-      "id": "v5.2.4-stability",
-      "active": true,
-      "level": "info",
-      "title": "Improved SMART Monitoring and Disk Migration",
-      "message": "Recent updates improve SMART monitoring accuracy, sidecar status reliability and physical disk migration. Home Assistant Recorder history is now used when necessary to safely identify legacy disks while preserving existing entities, history and long-term statistics.",
-      "es": {
-        "title": "Mejoras en la monitorización SMART y migración de discos",
-        "message": "Las últimas actualizaciones mejoran la precisión de la monitorización SMART, la fiabilidad del estado del sidecar y la migración de discos físicos. Ahora se utiliza el historial de Recorder de Home Assistant cuando es necesario para identificar de forma segura los discos antiguos, conservando las entidades existentes, el historial y las estadísticas a largo plazo."
+        "message": "Estamos decididos a acercar la administración y la supervisión de Proxmox a administradores y entusiastas de los homelabs, con una aplicación nativa para Windows, clara y fácil de usar. Queremos que tareas como crear una máquina virtual o un contenedor LXC estén guiadas paso a paso, para que también quienes empiezan puedan realizarlas sin depender de scripts comunitarios ni enfrentarse a configuraciones difíciles de entender. La aplicación mostrará el estado de la infraestructura y sus sensores, y ayudará a detectar problemas para que puedas actuar a tiempo. También estamos diseñando una forma segura de conectar y supervisar instalaciones remotas."
       }
     }
   ]
