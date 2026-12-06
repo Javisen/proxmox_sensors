@@ -23,6 +23,19 @@
 
 ---
 
+## ☕ Support the Project
+
+Proxmox Extended Sensors is free and open-source.
+
+If you enjoy this integration and would like to support its continued
+development, maintenance, and new features, consider buying me a coffee.
+
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20me%20a%20coffee-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/javisen)
+
+Thank you for your support! ❤️
+
+---
+
 ## 📑 Table of Contents
 
 - [Introduction](#-introduction)
@@ -321,6 +334,8 @@ Each PVE node exposes a single **Sidecar Status** diagnostic sensor summarizing 
 Possible states are `ok`, `degraded`, `error` and `unknown`.
 
 When a sidecar endpoint fails, previously valid hardware values can be preserved instead of disappearing immediately.
+
+Each node also has a **Sidecar Update** sensor on the same device. It reports `No` or `Yes` and includes the installed and latest known stable sidecar versions as attributes. A Legacy sidecar reports `Yes` when a stable reference is available; updates are installed manually using the sidecar installer.
 
 ---
 

@@ -137,6 +137,9 @@ class FakeClient:
     async def get_cluster_tasks(self, *args):
         return []
 
+    async def get_running_node_tasks(self, *args):
+        return []
+
     async def get_vms(self, *args):
         return []
 
@@ -244,6 +247,7 @@ def load_coordinator():
         "custom_components.proxmox_sensors.logic": logic,
         "homeassistant": module("homeassistant"),
         "homeassistant.helpers": module("homeassistant.helpers"),
+        "homeassistant.helpers.issue_registry": module("homeassistant.helpers.issue_registry"),
         "homeassistant.helpers.update_coordinator": module(
             "homeassistant.helpers.update_coordinator",
             DataUpdateCoordinator=FakeDataUpdateCoordinator,

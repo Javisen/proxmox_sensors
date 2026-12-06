@@ -131,6 +131,33 @@ class MergeDiskInventoriesTests(unittest.TestCase):
             [*logical, *physical],
         )
 
+    def test_pve_shared_wwn_keeps_upstream_ids_and_separate_controller(self):
+        disks = load_physical_disks()
+        pve = [
+            {"devpath": "/dev/sda", "serial": "SAS-A", "wwn": "5000000000000001"},
+            {"devpath": "/dev/sdb", "serial": "SAS-B", "wwn": "5000000000000001"},
+        ]
+        controller = {"devpath": "/dev/ssacli-slot-1-pd-1i-1-1",
+                      "serial": "HPE-A", "wwn": "5000000000000002",
+                      "health_source": "ssacli"}
+        merged, confirmed = disks.reconcile_disk_inventories(pve, [controller], [])
+        self.assertTrue(confirmed)
+        by_path = {disk["devpath"]: disk for disk in merged}
+        identities, bindings = disks.plan_disks("scope", by_path, {})
+        self.assertEqual(identities["/dev/sda"], disks.disk_identifier("scope", "serial", "SAS-A"))
+        self.assertEqual(identities["/dev/sdb"], disks.disk_identifier("scope", "serial", "SAS-B"))
+        self.assertEqual(len(set(identities.values())), 3)
+        restored, _ = disks.plan_disks("scope", by_path, bindings)
+        self.assertEqual(restored, identities)
+
+    def test_running_legacy_sidecar_does_not_authorize_controller_cleanup(self):
+        disks = load_physical_disks()
+        pve = [{"devpath": "/dev/sda", "serial": "LOGICAL-A"}]
+        previous = [*pve, {"devpath": "/dev/ssacli-slot-1-pd-1i-1-1",
+                           "serial": "HPE-A", "health_source": "ssacli"}]
+        self.assertEqual(disks.reconcile_disk_inventories(pve, None, previous),
+                         (previous, False))
+
     def test_merge_disk_inventories_rejects_duplicate_path_or_identity(self):
         physical_disks = load_physical_disks()
         first = {

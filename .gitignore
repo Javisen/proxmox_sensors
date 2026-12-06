@@ -61,6 +61,23 @@ PROJECT_STATE.md
 README-HARNESS.md
 .codex/
 .codex/local/
+tests/
+scripts/*.test.mjs
+scripts/fixtures/
+scripts/dev-notices-preview.mjs
+issue67_debug.py
+PHYSICAL_DISKS_V522_BACKUP_*.zip
+PHYSICAL_DISKS_V522_CHANGELOG.md
+pr108_review/
+v524_pr108_review/
+sync_v523_*/
+.agents/
+.claude/
+.cursor/
+.aider*
+.venv_review*/
+pytest-cache-files-*/
+_tmp_*/
 
 # Website build artifacts
 node_modules/

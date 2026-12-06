@@ -69,15 +69,27 @@ Only the specified IP addresses will be allowed to access the Hardware Sidecar.
 
 > **Note:** If the Sidecar is already installed, run the same command again to update the existing installation and configure the authorized Home Assistant IP addresses.
 
+The installer installs `lm-sensors` if it is missing and keeps the existing Sidecar configuration while updating the allowed IP list. SMART still requires `smartmontools` as described above.
+
+### HPE Smart Array physical drives
+
+Install HPE's `ssacli` (or `hpssacli`) on each Proxmox VE host where you want to monitor Smart Array members, and update the sidecar on those hosts. Use the vendor package for your host's OS; the sidecar installer does not install the utility. Keep physical disk monitoring enabled in the Home Assistant integration.
+
+The RAID logical volume remains visible with its physical members. For controller-only disks, Home Assistant reports health and temperature from the controller rather than ATA/NVMe SMART. A failed controller scan does not remove previously discovered disks. Older sidecars still support ordinary Proxmox disk inventory.
+
 ## 5. Check the Sidecar
 
 Check the status of the Sidecar service:
 
 ```bash
 systemctl status pve-sensors.service
+python3 /usr/local/bin/pve-sensors-api.py --version
 ```
 
 The service should be shown as `active (running)`.
+The version command prints the Sidecar's own version without starting the service or reading disks. Check the **Sidecar Status** sensor's version and compatibility attributes in Home Assistant after an update.
+
+Each PVE node also has a **Sidecar Update** sensor in the Sensors section of its existing node device, beside Sidecar Status. Its state is **No** or **Yes**, with installed and latest stable versions as attributes. It compares the installed version with the latest stable Sidecar version in the [official release manifest](https://github.com/Javisen/proxmox_sensors/blob/main/scripts/sidecar-versions.json), using the locally known stable version as a fallback when the manifest is unavailable. The last valid remote version is retained if the manifest becomes unavailable. An unversioned Sidecar is shown as **Legacy** and reports **Yes** when a stable reference is known. A newer installed version never offers a downgrade. Availability is unknown only when the installed Sidecar version cannot be determined. Run the installer above manually to update a node. Compatibility warnings remain in Home Assistant Repairs independently of update availability.
 ---
 
 ## 6. What V5 does when the sidecar fails

@@ -14,6 +14,7 @@ const english = {
   "nav.development": "Development",
   "nav.installation": "Installation",
   "nav.cluster": "Cluster",
+  "nav.buyMeACoffee": "Buy Me a Coffee",
 } as const;
 
 export type UiKey = keyof typeof english;
@@ -32,6 +33,7 @@ const spanish: Record<UiKey, string> = {
   "nav.development": "Desarrollo",
   "nav.installation": "Instalación",
   "nav.cluster": "Clúster",
+  "nav.buyMeACoffee": "Invítame a un café",
 };
 
 const catalogs: Record<Locale, Record<UiKey, string>> = {

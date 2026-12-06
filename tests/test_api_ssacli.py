@@ -12,7 +12,7 @@ API = ROOT / "custom_components" / "proxmox_sensors" / "api.py"
 
 
 def load_api():
-    module_name = "proxmox_sensors_api_test"
+    module_name = "_proxmox_sensors_api_test.api"
     sys.modules.pop(module_name, None)
     proxmoxer = types.ModuleType("proxmoxer")
     setattr(proxmoxer, "ProxmoxAPI", Mock)
@@ -21,7 +21,13 @@ def load_api():
     spec = importlib.util.spec_from_file_location(module_name, API)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
-    with patch.dict(sys.modules, {"proxmoxer": proxmoxer, "requests": requests}):
+    package = types.ModuleType("_proxmox_sensors_api_test")
+    package.__path__ = [str(API.parent)]
+    with patch.dict(sys.modules, {
+        "_proxmox_sensors_api_test": package,
+        "proxmoxer": proxmoxer,
+        "requests": requests,
+    }):
         spec.loader.exec_module(module)
     return module
 

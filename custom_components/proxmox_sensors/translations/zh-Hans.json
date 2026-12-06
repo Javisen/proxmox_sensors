@@ -627,7 +627,7 @@
       "proxmox_node": {
         "name": "节点状态"
       },
-      "sidecar_status": {"name": "Sidecar Status"},
+      "sidecar_status": {"name": "Sidecar Status", "state_attributes": {"sensors_status": {"name": "传感器端点状态"}, "smart_status": {"name": "SMART 端点状态"}, "memory_status": {"name": "内存端点状态"}, "mounts_status": {"name": "挂载点端点状态"}, "sidecar_version": {"name": "Sidecar 版本"}, "sidecar_minimum_version": {"name": "Sidecar 最低版本"}, "sidecar_compatibility": {"name": "Sidecar 兼容性"}}}, "sidecar_update": {"name": "Sidecar 更新", "state": {"no": "否", "yes": "是", "unknown": "未知"}, "state_attributes": {"installed_version": {"name": "已安装版本"}, "latest_version": {"name": "最新稳定版本"}}},
       "replication_jobs": {"name": "Replication Jobs"},
       "replication_status": {"name": "Replication Status"},
       "replication_last_sync": {"name": "Replication {job_id} Last Replication"},
@@ -748,6 +748,7 @@
     }
   },
   "selector": {"platform_type": {"options": {"pve": "Proxmox VE", "pbs": "Proxmox Backup Server", "cluster": "Proxmox 集群", "pdm": "Proxmox Datacenter Manager"}}, "cluster_scope_action": {"options": {"keep": "保持与集群关联", "independent": "独立运行 — 不在节点间迁移 VM/LXC 实体"}}},
+  "issues": {"sidecar_incompatible": {"title": "{node} 的 Sidecar 需要更新", "description": "{node} 上的 Sidecar 缺少此安装所需的版本或逐盘 SMART 功能。请按照官方安装指南更新；确认兼容后，此提醒将自动清除。"}},
   "services": {
     "create_vzdump_backup": {
       "name": "Proxmox：启动备份",

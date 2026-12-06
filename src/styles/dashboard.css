@@ -74,12 +74,6 @@
   line-height: 1.08;
 }
 
-.dashboard-header__subtitle {
-  margin: 0.35rem 0 0;
-  color: var(--text-secondary);
-  font-size: 0.9rem;
-}
-
 .dashboard-header__date {
   display: flex;
   gap: 0.5rem;

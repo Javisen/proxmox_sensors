@@ -34,6 +34,7 @@ from ..logic.guest_identity import resolve_legacy_guest_identity
 from ..logic.guest_identity_diagnostics import warn_ambiguous_guest
 from ..logic.pve_local_identity import (
     coordinator_pve_local_identity_context,
+    local_entity_unique_id,
     mounted_disks_identifier,
     node_device_identifier,
     storage_device_identifier,
@@ -71,6 +72,7 @@ from .node import (
     ProxmoxSwapSensor,
     ProxmoxRootFSSensor,
     ProxmoxClusterTasksSensor,
+    ProxmoxNodeActiveTasksSensor,
     PVEBackupProgressSensor,
     ProxmoxNodesSensor,
     ProxmoxNodeIOWaitSensor,
@@ -79,7 +81,9 @@ from .node import (
     ProxmoxNodeMountedDisksSensor,
     ProxmoxStoragesSensor,
     ProxmoxSidecarStatusSensor,
+    ProxmoxSidecarUpdateSensor,
 )
+from ..sidecar_releases import SidecarReleaseFeed
 
 from .cluster import (
     ProxmoxBackupJobsSensor,
@@ -98,7 +102,9 @@ from .hardware import ProxmoxHardwareSensor, detect_sensor_type, hba_roc_name
 
 # Physical Disks
 from .disks import ProxmoxDiskSensor, ProxmoxDiskSmartSensor
-from ..logic.physical_registry import reconcile_physical_registry
+from ..logic.physical_registry import (
+    async_reconcile_physical_registry, device_for_entry, device_has_children,
+)
 from ..logic.physical_disk_metrics import (
     controller_health_source, disk_monitoring_metrics, owned_percentage_row,
     percentage_used_available, percentage_used_obsolete,
@@ -134,6 +140,7 @@ from .pbs import (
     ProxmoxPBSBackupErrorsSensor,
     ProxmoxPBSBackupsListSensor,
     ProxmoxPBSTaskSensor,
+    ProxmoxPBSActiveTasksSensor,
     ProxmoxPBSTaskTypeSensor,
     ProxmoxPBSTaskStatusSensor,
     ProxmoxPBSTaskMessageSensor,
@@ -797,12 +804,7 @@ def _setup_storage_reconciliation(hass, entry, coordinator, node, storage_groups
                 rows = er.async_entries_for_device(
                     registry, device.id, include_disabled_entities=True
                 )
-                children = dr.async_entries_for_parent_device(devices, device.id)
-                referenced = any(
-                    other.via_device_id == device.id
-                    for other in devices.async_get_devices()
-                )
-                if not rows and not children and not referenced:
+                if not rows and not device_has_children(devices, device.id):
                     devices.async_remove_device(device.id)
             storage_groups.pop(storage_name, None)
         except Exception:
@@ -893,6 +895,54 @@ _CPU_SENSOR_KEYS = [
 ]
 
 
+def _prepare_sidecar_update_sensor(hass, entry, coordinator, node, device):
+    registry = er.async_get(hass)
+    context = coordinator_pve_local_identity_context(coordinator)
+    server_id = entry.data.get("server_id", "default").lower()
+    update_uid = local_entity_unique_id(
+        context, server_id, f"proxmox_node_{node}_sidecar_update"
+    )
+    status_uid = local_entity_unique_id(
+        context, server_id, f"proxmox_node_{node}_sidecar_status"
+    )
+    sensor_id = registry.async_get_entity_id("sensor", DOMAIN, update_uid)
+    sensor_row = registry.async_get(sensor_id) if sensor_id else None
+    status_id = registry.async_get_entity_id("sensor", DOMAIN, status_uid)
+    status_row = registry.async_get(status_id) if status_id else None
+    desired_id = f"sensor.1_node_{node.lower()}_sidecar_update"
+    collision = registry.async_get(desired_id)
+    if (
+        (sensor_row and (sensor_row.config_entry_id != entry.entry_id
+                         or sensor_row.device_id not in (None, device.id)))
+        or (status_row and (status_row.config_entry_id != entry.entry_id
+                          or status_row.device_id not in (None, device.id)))
+        or (collision and (sensor_row is None or collision.id != sensor_row.id))
+    ):
+        _LOGGER.warning("Conflicting Sidecar Update sensor identity for %s", node)
+        return False
+
+    old_id = registry.async_get_entity_id("update", DOMAIN, update_uid)
+    old_row = registry.async_get(old_id) if old_id else None
+    default_ids = {
+        f"update.1_node_{node.lower()}",
+        f"update.1_node_{node.lower()}_sidecar_update",
+    }
+    if old_row is not None:
+        if (
+            old_row.config_entry_id != entry.entry_id
+            or old_row.entity_id not in default_ids
+            or old_row.device_id not in (None, device.id)
+            or any((old_row.name, old_row.icon, old_row.area_id, old_row.labels,
+                    old_row.disabled_by, old_row.hidden_by))
+        ):
+            _LOGGER.warning("Preserving customized or ambiguous experimental Sidecar Update entity %s", old_id)
+        else:
+            registry.async_remove(old_id)
+    if sensor_row and sensor_row.device_id is None:
+        registry.async_update_entity(sensor_id, device_id=device.id)
+    return True
+
+
 async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
 ):
@@ -965,6 +1015,7 @@ async def async_setup_entry(
     entities = []
     physical_disk_ids = {}
     protected_physical_devices = set()
+    node_device = None
     storage_entity_groups = {}
     c_data = coordinator.data
 
@@ -986,7 +1037,7 @@ async def async_setup_entry(
         node_identifier = node_device_identifier(local_identity, node)
 
         # Create BOTH devices BEFORE entities
-        device_registry.async_get_or_create(
+        node_device = device_registry.async_get_or_create(
             config_entry_id=entry.entry_id,
             identifiers={(DOMAIN, node_identifier)},
             manufacturer="Proxmox",
@@ -1004,10 +1055,7 @@ async def async_setup_entry(
             name=f"6. Mounted Disks: {node}",
         )
 
-        node_device = device_registry.async_get_device_by_identifier(
-            (DOMAIN, node_identifier), config_entry_id=entry.entry_id
-        )
-        physical_disk_ids, protected_physical_devices = reconcile_physical_registry(
+        physical_disk_ids, protected_physical_devices = await async_reconcile_physical_registry(
             hass, entry, coordinator, node, enable_physical_disks
         )
         hass.data[DOMAIN][entry.entry_id]["physical_disk_ids"] = physical_disk_ids
@@ -1017,6 +1065,12 @@ async def async_setup_entry(
             sync_controls()
         if node_device is not None:
             entities.append(ProxmoxSidecarStatusSensor(coordinator, node, node_device))
+            if _prepare_sidecar_update_sensor(hass, entry, coordinator, node, node_device):
+                feed = hass.data[DOMAIN].get("_sidecar_release_feed")
+                if feed is None:
+                    feed = SidecarReleaseFeed(hass)
+                    hass.data[DOMAIN]["_sidecar_release_feed"] = feed
+                entities.append(ProxmoxSidecarUpdateSensor(coordinator, node, node_device, feed))
 
         # ========NODES LIST SENSOR========
         if server_type == "PVE" and enable_nodes_list:
@@ -1155,6 +1209,7 @@ async def async_setup_entry(
         entities.append(ProxmoxKSMStatusSensor(coordinator, node))
         if node_data:
             entities.append(ProxmoxClusterTasksSensor(coordinator, node))
+            entities.append(ProxmoxNodeActiveTasksSensor(coordinator, node))
             entities.append(ProxmoxNodeUpdatesSensor(coordinator, node))
 
             entities.append(ProxmoxNodeIOWaitSensor(coordinator, node))
@@ -1402,6 +1457,7 @@ async def async_setup_entry(
 
         # Global PBS Status
         entities.append(ProxmoxPBSTaskSensor(coordinator, server_id))
+        entities.append(ProxmoxPBSActiveTasksSensor(coordinator, server_id))
         entities.append(ProxmoxPBSTaskTypeSensor(coordinator, server_id))
         entities.append(ProxmoxPBSTaskStatusSensor(coordinator, server_id))
         entities.append(ProxmoxPBSTaskMessageSensor(coordinator, server_id))
@@ -1431,8 +1487,8 @@ async def async_setup_entry(
             snapshot = c_data.get("physical_smart", {}).get(identifier, {})
             if not percentage_used_obsolete(kind, snapshot):
                 continue
-            device = dev_reg.async_get_device_by_identifier(
-                (DOMAIN, identifier), config_entry_id=entry.entry_id,
+            device = device_for_entry(
+                dev_reg, (DOMAIN, identifier), config_entry_id=entry.entry_id,
             )
             if device is None:
                 continue
@@ -1445,8 +1501,8 @@ async def async_setup_entry(
     if server_type == "PVE" and cleanup_confirmed.get("storage") is True:
         context = coordinator_pve_local_identity_context(coordinator)
         for storage_name in c_data.get("storage", {}):
-            device = dev_reg.async_get_device_by_identifier(
-                (
+            device = device_for_entry(
+                dev_reg, (
                     DOMAIN,
                     storage_device_identifier(
                         context, str(node).lower(), storage_name
@@ -1527,6 +1583,9 @@ async def async_setup_entry(
 
     devices = dr.async_entries_for_config_entry(dev_reg, entry.entry_id)
     for device in devices:
+        if node_device is not None and device.id == node_device.id:
+            # Sidecar sensors attach to this device when the platform adds them.
+            continue
         if device.id in protected_physical_devices:
             continue
         if server_type == "PBS" and not coordinator.last_update_success:

@@ -8,6 +8,8 @@ import time
 from urllib.parse import urlencode
 from proxmoxer import ProxmoxAPI
 
+from .logic.sidecar_compat import assess_version
+
 LOGGER = logging.getLogger(__name__)
 
 
@@ -207,6 +209,16 @@ class ProxmoxClient:
         return await self.get(
             hass, "cluster/tasks", raise_errors=raise_errors
         ) or []
+
+    async def get_running_node_tasks(self, hass, node: str) -> list:
+        data = await self.get(
+            hass, f"nodes/{node}/tasks?source=active", raise_errors=True
+        )
+        if not isinstance(data, list) or not all(
+            isinstance(task, dict) for task in data
+        ):
+            raise ValueError("Invalid running node tasks response: expected a list")
+        return data
 
     async def wait_for_task(self, hass, upid: str, timeout: float = 3600, poll_interval: float = 2):
         """Wait for a Proxmox task identified by its exact UPID."""
@@ -552,6 +564,39 @@ class ProxmoxClient:
                 if raise_errors:
                     raise
                 return {}
+
+        return await hass.async_add_executor_job(_fetch)
+
+    async def get_sidecar_compatibility_http(self, hass, requires_smart_disk):
+        """Check compatibility without requesting disk or sensor measurements."""
+        base = f"http://{self._host}:9000"
+
+        def _fetch():
+            try:
+                response = requests.get(f"{base}/health?compat=1", timeout=3)
+                if response.status_code == 404:
+                    if not requires_smart_disk:
+                        return {"status": "legacy_compatible", "version": None}
+                    probe = requests.get(
+                        f"{base}/smart-disk?path=invalid&protect=0", timeout=3,
+                    )
+                    if probe.status_code == 404:
+                        return {"status": "legacy_incompatible", "version": None}
+                    if probe.status_code == 500 and probe.json() == {
+                        "error": "Invalid block device path"
+                    }:
+                        return {"status": "legacy_compatible", "version": None}
+                    return {"status": "invalid", "version": None}
+                if response.status_code != 200:
+                    return {"status": "invalid", "version": None}
+                payload = response.json()
+                status = assess_version(payload, requires_smart_disk)
+                version = payload.get("version") if isinstance(payload, dict) else None
+                return {"status": status, "version": version}
+            except requests.exceptions.RequestException:
+                return {"status": "unreachable", "version": None}
+            except (ValueError, TypeError):
+                return {"status": "invalid", "version": None}
 
         return await hass.async_add_executor_job(_fetch)
 
@@ -946,12 +991,15 @@ class ProxmoxClient:
         )
 
     async def get_pbs_tasks(self, hass, raise_errors: bool = False):
-        return (
-            await self.pbs_get(
-                hass, "nodes/localhost/tasks", raise_errors=raise_errors
-            )
-            or []
+        tasks = await self.pbs_get(
+            hass, "nodes/localhost/tasks", raise_errors=raise_errors
         )
+        if raise_errors and (
+            not isinstance(tasks, list)
+            or not all(isinstance(task, dict) for task in tasks)
+        ):
+            raise ValueError("Invalid PBS tasks response: expected a list")
+        return tasks or []
 
     async def get_pbs_prune_jobs(self, hass, raise_errors: bool = False):
         """Get configured PBS prune jobs."""

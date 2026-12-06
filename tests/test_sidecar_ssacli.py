@@ -448,6 +448,7 @@ class SsacliHandlerTests(unittest.TestCase):
     def test_get_disks_route_calls_inventory_handler(self):
         sidecar = load_sidecar()
         handler = object.__new__(sidecar.Handler)
+        sidecar.ALLOWED_IPS = {"127.0.0.1"}
         handler.client_address = ("127.0.0.1", 12345)
         handler.path = "/disks"
         handler._handle_disks = Mock()
@@ -525,7 +526,9 @@ class SsacliHandlerTests(unittest.TestCase):
         ):
             summary = handler._get_disk_health_summary()
 
-        self.assertEqual(summary, {"working": 1, "failed": 0, "total": 1})
+        self.assertEqual(summary, {
+            "working": 1, "failed": 0, "unknown": 0, "total": 1, "available": True,
+        })
 
     def test_global_smart_data_includes_ssacli_records_when_smartctl_scan_is_empty(self):
         sidecar = load_sidecar()

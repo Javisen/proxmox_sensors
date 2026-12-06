@@ -48,7 +48,6 @@ const repositoryTone = projectSnapshot.repositoryStatus === "Active" && !project
 export const homeDashboard = {
   dataLabel: snapshotPresentation.label,
   title: "Proxmox Extended Sensors",
-  subtitle: "Home Assistant Integration",
   headerFacts: [
     { label: "Version", value: projectSnapshot.version },
     { label: "Released", value: releaseDate },

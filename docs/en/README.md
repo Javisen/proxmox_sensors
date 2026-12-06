@@ -70,6 +70,8 @@ Each PVE node exposes a **Sidecar Status** diagnostic sensor summarizing the sta
 - Sensors
 - SMART
 
+The **Sidecar Update** sensor appears beside Sidecar Status on the node device. Its `No`/`Yes` state compares the installed sidecar with the latest known stable version; both versions are available as attributes. Update the sidecar manually using the installation guide.
+
 ### 📊 Additional percentage sensors
 
 V5 adds:

@@ -1,10 +1,8 @@
 """Physical disk sensors for Proxmox Extended Sensors."""
 
-import logging
 import math
 
 from homeassistant.const import EntityCategory
-from homeassistant.helpers import device_registry as dr
 
 from .base import ProxmoxBaseSensor, node_section
 from ..const import DOMAIN
@@ -12,11 +10,8 @@ from ..logic.disk_smart import preferences as disk_smart_preferences
 from ..logic.pve_local_identity import (
     coordinator_pve_local_identity_context,
     disks_group_identifier,
-    node_device_identifier,
 )
 from ..logic.physical_disks import capacity_unique_id, hardware_value
-
-_LOGGER = logging.getLogger(__name__)
 
 
 def _format_gb(value):
@@ -76,18 +71,6 @@ class ProxmoxDiskSensor(ProxmoxBaseSensor):
         if self._physical_identifier and (serial := hardware_value(disk.get("serial"))):
             info["serial_number"] = serial
 
-        try:
-            info["via_device_id"] = dr.async_get_device_id_by_identifier(
-                self.coordinator.hass,
-                (DOMAIN, node_device_identifier(context, node_id)),
-                config_entry_id=self.coordinator.config_entry.entry_id,
-            )
-        except ValueError:
-            _LOGGER.debug(
-                "Parent node device %s not found in config entry %s; omitting via_device_id",
-                node_id,
-                self.coordinator.config_entry.entry_id,
-            )
         return info
 
     def _get_value(self):

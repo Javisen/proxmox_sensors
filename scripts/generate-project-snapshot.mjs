@@ -25,6 +25,10 @@ async function readFallback() {
 }
 
 function buildFetch() {
+  const githubToken = process.env.GITHUB_TOKEN;
+  if (process.env.GITHUB_ACTIONS === "true" && !githubToken) {
+    throw new Error("GITHUB_TOKEN is required for the website build's GitHub API requests");
+  }
   const forcedFailures = new Set(
     (process.env.PROJECT_DATA_FAIL_SOURCE ?? "")
       .split(",")
@@ -60,7 +64,10 @@ function buildFetch() {
     const timeout = setTimeout(() => controller.abort(), 10_000);
 
     try {
-      return await fetch(url, { ...options, signal: controller.signal });
+      const headers = url.startsWith("https://api.github.com/") && githubToken
+        ? { ...options.headers, Authorization: `Bearer ${githubToken}` }
+        : options.headers;
+      return await fetch(url, { ...options, headers, signal: controller.signal });
     } finally {
       clearTimeout(timeout);
     }
@@ -69,8 +76,6 @@ function buildFetch() {
 
 const fallback = await readFallback();
 const snapshot = await createProjectSnapshot({ fetchImpl: buildFetch(), fallback });
-
-await writeFile(generatedPath, `${JSON.stringify(snapshot, null, 2)}\n`, "utf8");
 
 for (const warning of snapshot.noticeWarnings) {
   console.warn(warning);
@@ -81,3 +86,14 @@ const sourceSummary = Object.entries(snapshot.sources)
   .join(", ");
 
 console.log(`Project snapshot: ${snapshot.freshness} (${sourceSummary})`);
+
+if (process.env.GITHUB_ACTIONS === "true") {
+  const failedSources = Object.entries(snapshot.sources)
+    .filter(([, source]) => source.status !== "fresh")
+    .map(([name, source]) => `${name}: ${source.error ?? source.status}`);
+  if (failedSources.length > 0) {
+    throw new Error(`Refusing to publish stale project data: ${failedSources.join("; ")}`);
+  }
+}
+
+await writeFile(generatedPath, `${JSON.stringify(snapshot, null, 2)}\n`, "utf8");

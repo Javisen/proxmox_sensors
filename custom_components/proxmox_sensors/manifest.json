@@ -2,6 +2,7 @@
   "domain": "proxmox_sensors",
   "name": "Proxmox Extended Sensors",
 
+  "after_dependencies": ["recorder"],
   "codeowners": ["@Javisen"],
   "config_flow": true,
   "dependencies": ["http"],
@@ -13,5 +14,5 @@
   "requirements": [
     "proxmoxer>=2.0.0"
   ],
-  "version": "5.2.2"
+  "version": "5.2.5"
 }

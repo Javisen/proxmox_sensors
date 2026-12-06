@@ -1,38 +1,25 @@
-
-
 {
   "notices": [
     {
-      "id": "development-v5.2.2",
+      "id": "release-v5.2.5",
       "active": true,
       "level": "info",
-      "title": "V5.2.2 in Development: Major Physical Disks Upgrade",
-      "message": "Proxmox Extended Sensors V5.2.2 is nearing completion! This update brings a major redesign of physical disk monitoring, with independent Home Assistant devices for each disk, detailed SMART metrics, improved NVMe support, individual monitoring controls and enhanced disk diagnostics. Final testing is underway before the stable release.",
+      "title": "V5.2.5 Hotfix Release Now Available",
+      "message": "Proxmox Extended Sensors V5.2.5 is now available through HACS. This hotfix resolves a Home Assistant thread-safety issue affecting periodic sidecar version checks. No sidecar update is required if you are already running Sidecar V1.0.0.",
       "es": {
-        "title": "V5.2.2 en desarrollo: gran renovación de discos físicos",
-        "message": "¡Proxmox Extended Sensors V5.2.2 está cerca de completarse! Esta actualización incorpora una importante renovación de la monitorización de discos físicos, con dispositivos independientes en Home Assistant, métricas SMART detalladas, mejoras en el soporte NVMe, controles individuales y diagnósticos más completos. Estamos realizando las últimas pruebas antes de publicar la versión estable."
+        "title": "V5.2.5 Hotfix ya disponible",
+        "message": "Proxmox Extended Sensors V5.2.5 ya está disponible a través de HACS. Esta versión corrige un problema de seguridad entre hilos de Home Assistant que afectaba a la comprobación periódica de versiones del sidecar. No es necesario actualizar el sidecar si ya tienes instalada la versión V1.0.0."
       }
     },
     {
-      "id": "v5.2.2-individual-smart",
+      "id": "proxmox-windows",
       "active": true,
       "level": "info",
-      "title": "New: Individual SMART Monitoring for Every Disk",
-      "message": "Each physical disk now has its own SMART monitoring controls. Enable or disable monitoring individually, configure polling intervals, protect HDD standby and automatically detect or manually select HDD, SSD or NVMe disk types. The optimized Proxmox sidecar provides more efficient disk queries and improved SMART data handling.",
+      "title": "Proxmox Extended Sensors for Windows",
+      "message": "We’re committed to making Proxmox administration and monitoring more accessible to administrators and homelab enthusiasts with a clear, easy-to-use native Windows app. We want tasks such as creating a virtual machine or an LXC container to be guided step by step, so that beginners can complete them without relying on community scripts or struggling with hard-to-understand settings. The application will show the status of your infrastructure and its sensors, helping you spot problems and act in time. We’re also designing a secure way to connect to and monitor remote Proxmox environments.",
       "es": {
-        "title": "Novedad: monitorización SMART individual por disco",
-        "message": "Cada disco físico dispone ahora de sus propios controles SMART. Es posible activar o desactivar su monitorización individualmente, configurar intervalos de consulta, proteger el reposo de los HDD y detectar automáticamente o seleccionar manualmente el tipo HDD, SSD o NVMe. El sidecar de Proxmox se ha optimizado para realizar consultas más eficientes y mejorar el tratamiento de los datos SMART."
-      }
-    },
-    {
-      "id": "v5.2.2-dashboard-improvements",
-      "active": true,
-      "level": "info",
-      "title": "V5.2.2: Enhanced Dashboard and Storage Diagnostics",
-      "message": "The dashboard receives further improvements with clearer physical disk identification, detailed SMART information, better temperature displays, NVMe temperature deduplication and corrected Proxmox Datacenter Manager storage usage bars. These refinements make monitoring more intuitive while preserving light and dark theme compatibility.",
-      "es": {
-        "title": "V5.2.2: mejoras del dashboard y diagnósticos de almacenamiento",
-        "message": "El dashboard incorpora nuevas mejoras en la identificación de discos físicos, información SMART detallada, presentación de temperaturas, eliminación de temperaturas NVMe duplicadas y corrección de las barras de uso de almacenamiento de Proxmox Datacenter Manager. Estos ajustes facilitan la monitorización y mantienen la compatibilidad con los temas claros y oscuros."
+        "title": "Proxmox Extended Sensors for Windows",
+        "message": "Estamos decididos a acercar la administración y la supervisión de Proxmox a administradores y entusiastas de los homelabs, con una aplicación nativa para Windows, clara y fácil de usar. Queremos que tareas como crear una máquina virtual o un contenedor LXC estén guiadas paso a paso, para que también quienes empiezan puedan realizarlas sin depender de scripts comunitarios ni enfrentarse a configuraciones difíciles de entender. La aplicación mostrará el estado de la infraestructura y sus sensores, y ayudará a detectar problemas para que puedas actuar a tiempo. También estamos diseñando una forma segura de conectar y supervisar instalaciones remotas."
       }
     }
   ]

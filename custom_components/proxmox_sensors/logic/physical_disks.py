@@ -35,6 +35,53 @@ def hardware_value(value):
     return cleaned
 
 
+def sas_wwn(value):
+    if not isinstance(value, str):
+        return None
+    candidate = value.strip().lower().removeprefix("0x")
+    if re.fullmatch(r"[0-9a-f]{16}", candidate) and int(candidate, 16):
+        return candidate
+    return None
+
+
+def smart_identity_matches(inventory_disk, smart_data, inventory_disks):
+    if not isinstance(inventory_disk, dict) or not isinstance(smart_data, dict):
+        return False
+    expected = hardware_value(inventory_disk.get("serial"))
+    observed = hardware_value(smart_data.get("serial"))
+    if expected and observed and expected.casefold() == observed.casefold():
+        expected_wwn = sas_wwn(expected)
+        observed_wwn = sas_wwn(smart_data.get("wwn"))
+        if smart_data.get("device_type") == "scsi" and expected_wwn and observed_wwn:
+            return expected_wwn == observed_wwn
+        return True
+    if smart_data.get("device_type") != "scsi" or not isinstance(inventory_disks, dict):
+        return False
+    observed_wwn = sas_wwn(smart_data.get("wwn"))
+    if not observed_wwn:
+        return False
+    expected_serial_wwn = sas_wwn(expected)
+    expected_wwn = sas_wwn(inventory_disk.get("wwn"))
+    if expected_serial_wwn != observed_wwn:
+        return False
+    if (hardware_value(inventory_disk.get("wwn"))
+            and expected_wwn != observed_wwn):
+        return False
+    owners = [disk for disk in inventory_disks.values()
+              if isinstance(disk, dict) and observed_wwn in (
+                  sas_wwn(disk.get("serial")), sas_wwn(disk.get("wwn")),
+              )]
+    if len(owners) != 1 or owners[0] is not inventory_disk:
+        return False
+    if observed and any(
+        disk is not inventory_disk and isinstance(disk, dict)
+        and (hardware_value(disk.get("serial")) or "").casefold() == observed.casefold()
+        for disk in inventory_disks.values()
+    ):
+        return False
+    return True
+
+
 def _hardware_key(kind, value):
     value = hardware_value(value)
     if value is None:
@@ -74,13 +121,23 @@ def merge_disk_inventories(pve_disks, sidecar_disks):
     ]
     if (any(not isinstance(path, str) or not path.startswith("/dev/") for path in paths)
             or any(not any(identity.values()) for identity in identities)
-            or len(set(paths)) != len(paths)
-            or any(
-                len(values) != len(set(values))
-                for kind in ("wwn", "serial")
-                if (values := [identity[kind] for identity in identities if identity[kind]])
-            )):
+            or len(set(paths)) != len(paths)):
         raise DiskIdentityError("Disk inventories overlap or lack identity")
+    serials = set()
+    wwn_owners = {}
+    for index, identity in enumerate(identities):
+        if serial := identity["serial"]:
+            if serial in serials:
+                raise DiskIdentityError("Duplicate serial across disk inventories")
+            serials.add(serial)
+        if wwn := identity["wwn"]:
+            wwn_owners.setdefault(wwn, []).append(index)
+    for owners in wwn_owners.values():
+        if len(owners) > 1 and any(
+            index >= len(pve_disks) or not identities[index]["serial"]
+            for index in owners
+        ):
+            raise DiskIdentityError("Unproven shared WWN across disk inventories")
     return merged
 
 
@@ -88,6 +145,10 @@ def reconcile_disk_inventories(pve_result, sidecar_result, previous):
     """Merge two confirmed sources or preserve the last-good snapshot."""
     if (not isinstance(pve_result, list)
             or not (isinstance(sidecar_result, list) or sidecar_result is None)):
+        return [dict(disk) for disk in previous], False
+    if sidecar_result is None and any(
+        disk.get("health_source") == "ssacli" for disk in previous
+    ):
         return [dict(disk) for disk in previous], False
     try:
         merged = merge_disk_inventories(pve_result, sidecar_result or [])
@@ -106,7 +167,8 @@ def disk_identifier(scope, kind, value):
 
 
 def capacity_unique_id(identifier):
-    return f"{identifier}_capacity"
+    # The sensor platform canonicalizes all full unique IDs to lowercase.
+    return f"{identifier}_capacity".lower()
 
 
 def plan_disks(scope, disks, bindings):
@@ -117,6 +179,16 @@ def plan_disks(scope, disks, bindings):
                 if isinstance(key, str) and isinstance(value, dict)}
     if len(proposed) != len(bindings):
         raise DiskIdentityError("Invalid persisted disk binding")
+    wwn_counts = {}
+    for disk in disks.values():
+        if isinstance(disk, dict) and (wwn := hardware_value(disk.get("wwn"))):
+            key = _hardware_key("wwn", wwn)
+            wwn_counts[key] = wwn_counts.get(key, 0) + 1
+    bound_wwn_counts = {}
+    for old in proposed.values():
+        if wwn := hardware_value(old.get("wwn")):
+            key = _hardware_key("wwn", wwn)
+            bound_wwn_counts[key] = bound_wwn_counts.get(key, 0) + 1
     seen = {"wwn": set(), "serial": set()}
     used = set()
     result = {}
@@ -126,15 +198,28 @@ def plan_disks(scope, disks, bindings):
         values = {kind: hardware_value(disk.get(kind)) for kind in ("wwn", "serial")}
         if not any(values.values()):
             raise DiskIdentityError("Disk lacks a reliable WWN or serial")
+        shared_wwn = values["wwn"] and wwn_counts[_hardware_key("wwn", values["wwn"])] > 1
+        if shared_wwn and not values["serial"]:
+            raise DiskIdentityError("Shared disk WWN lacks a unique serial")
+        if shared_wwn and any(
+            _hardware_key("wwn", old.get("wwn")) == _hardware_key("wwn", values["wwn"]) and not hardware_value(old.get("serial"))
+            for old in proposed.values()
+        ):
+            raise DiskIdentityError("Shared disk WWN has an unproven persisted binding")
         for kind, value in values.items():
             if value:
                 key = _hardware_key(kind, value)
-                if key in seen[kind]:
+                if key in seen[kind] and not (kind == "wwn" and shared_wwn):
                     raise DiskIdentityError(f"Duplicate disk {kind}")
                 seen[kind].add(key)
+        reliable_wwn = values["wwn"] and not shared_wwn and (
+            bound_wwn_counts.get(_hardware_key("wwn", values["wwn"]), 0) <= 1
+        )
+        if not reliable_wwn and not values["serial"]:
+            raise DiskIdentityError("Disk lacks an unambiguous serial")
         matches = [identifier for identifier, old in proposed.items()
-                   if any(value and _hardware_key(kind, old.get(kind)) == _hardware_key(kind, value)
-                          for kind, value in values.items())]
+                   if (reliable_wwn and _hardware_key("wwn", old.get("wwn")) == _hardware_key("wwn", values["wwn"]))
+                   or (values["serial"] and _key(old.get("serial")) == _key(values["serial"]))]
         if len(matches) > 1:
             raise DiskIdentityError("Conflicting persisted disk identities")
         if matches:
@@ -146,8 +231,9 @@ def plan_disks(scope, disks, bindings):
                 raise DiskIdentityError("Contradictory disk identity")
             old.update({kind: value for kind, value in values.items() if value})
         else:
-            kind = "wwn" if values["wwn"] else "serial"
-            identifier = disk_identifier(scope, kind, _hardware_key(kind, values[kind]))
+            kind = "wwn" if reliable_wwn else "serial"
+            identifier = disk_identifier(scope, kind, (_hardware_key(kind, values[kind])
+                              if disk.get("health_source") == "ssacli" else values[kind]))
             if identifier in proposed:
                 raise DiskIdentityError("Disk identity hash collision")
             proposed[identifier] = {kind: value for kind, value in values.items() if value}
@@ -181,7 +267,7 @@ def legacy_capacity_path(unique_id, context, server_id, node):
     ) else None
 
 
-def prove_legacy_rows(rows, states, entry_id, context, server_id, node, disks, identities):
+def prove_legacy_rows(rows, serials, entry_id, context, server_id, node, disks, identities):
     """Map old rows to new IDs only with an exact historical serial match."""
     planned = []
     seen = set()
@@ -196,8 +282,7 @@ def prove_legacy_rows(rows, states, entry_id, context, server_id, node, disks, i
         if len(candidates) != 1:
             raise DiskIdentityError("Legacy disk row has no unique inventory path")
         path = candidates[0]
-        state = states.get(row.entity_id)
-        historical = hardware_value((getattr(state, "attributes", None) or {}).get("Serial"))
+        historical = hardware_value(serials.get(row.entity_id))
         current = hardware_value(disks[path].get("serial"))
         if not historical or not current or _key(historical) != _key(current):
             raise DiskIdentityError("Legacy disk serial cannot be proved")
