@@ -1,37 +1,47 @@
-
 {
   "notices": [
     {
-      "id": "development-v5.2.3",
+      "id": "release-v5.2.5",
       "active": true,
       "level": "info",
-      "title": "V5.2.3 in Development: Active Tasks Monitoring",
-      "message": "Proxmox Extended Sensors V5.2.3 is in development! This update introduces new Active Tasks sensors for Proxmox VE and Proxmox Backup Server, allowing Home Assistant to monitor running operations and detect task completion. The release also includes fixes for guest migration cleanup, disk identification, SMART compatibility and entity configuration persistence.",
+      "title": "V5.2.5 Hotfix Release Now Available",
+      "message": "Proxmox Extended Sensors V5.2.5 is now available through HACS. This hotfix resolves a Home Assistant thread-safety issue affecting periodic sidecar version checks. No sidecar update is required if you are already running Sidecar V1.0.0.",
       "es": {
-        "title": "V5.2.3 en desarrollo: monitorización de tareas activas",
-        "message": "¡Proxmox Extended Sensors V5.2.3 está en desarrollo! Esta actualización incorpora nuevos sensores Active Tasks para Proxmox VE y Proxmox Backup Server, que permiten supervisar operaciones en ejecución y detectar su finalización desde Home Assistant. La versión también incluye correcciones en la limpieza de dispositivos tras migraciones, identificación de discos, compatibilidad SMART y conservación de la configuración de entidades."
+        "title": "V5.2.5 Hotfix ya disponible",
+        "message": "Proxmox Extended Sensors V5.2.5 ya está disponible a través de HACS. Esta versión corrige un problema de seguridad entre hilos de Home Assistant que afectaba a la comprobación periódica de versiones del sidecar. No es necesario actualizar el sidecar si ya tienes instalada la versión V1.0.0."
       }
     },
     {
-      "id": "v5.2.3-pve-active-tasks",
+      "id": "sidecar-v1.0.0",
       "active": true,
       "level": "info",
-      "title": "New: PVE Active Tasks Sensors",
-      "message": "Monitor active Proxmox VE tasks directly from Home Assistant. The new sensors provide visibility into running operations, including VM and container backup jobs, and help detect when tasks finish. This makes it easier to build automations that react to task completion without relying on fixed waiting times.",
+      "title": "New: Independent Sidecar Versioning",
+      "message": "Starting with V5.2.4, the sidecar has its own independent versioning system. The new Sidecar Update sensor automatically checks whether a newer stable version is available. Compatibility checks and Home Assistant Repairs notifications help keep your installation up to date.",
       "es": {
-        "title": "Novedad: sensores Active Tasks para PVE",
-        "message": "Supervisa las tareas activas de Proxmox VE directamente desde Home Assistant. Los nuevos sensores permiten conocer las operaciones en ejecución, incluidos los trabajos de backup de máquinas virtuales y contenedores, y detectar cuándo finalizan. Esto facilita crear automatizaciones que reaccionen al fin de una tarea sin depender de tiempos de espera fijos."
+        "title": "Novedad: versionado independiente del sidecar",
+        "message": "Desde la V5.2.4, el sidecar dispone de su propio sistema de versionado independiente. El nuevo sensor Sidecar Update comprueba automáticamente si existe una versión estable más reciente. Las comprobaciones de compatibilidad y las notificaciones de reparación de Home Assistant ayudan a mantener tu instalación actualizada."
       }
     },
     {
-      "id": "v5.2.3-pbs-active-tasks",
+      "id": "v5.2.4-stability",
       "active": true,
       "level": "info",
-      "title": "New: PBS Active Tasks Sensors",
-      "message": "Proxmox Backup Server now has independent Active Tasks sensors in Home Assistant. Monitor running backup and maintenance operations, including garbage collection, pruning and verification tasks, and detect their completion. These sensors improve job tracking and enable more precise maintenance automations.",
+      "title": "Improved SMART Monitoring and Disk Migration",
+      "message": "Recent updates improve SMART monitoring accuracy, sidecar status reliability and physical disk migration. Home Assistant Recorder history is now used when necessary to safely identify legacy disks while preserving existing entities, history and long-term statistics.",
       "es": {
-        "title": "Novedad: sensores Active Tasks para PBS",
-        "message": "Proxmox Backup Server incorpora sensores Active Tasks independientes en Home Assistant. Permiten supervisar las operaciones de backup y mantenimiento en ejecución, incluidos los trabajos de Garbage Collection, Prune y Verify, y detectar su finalización. Estos sensores mejoran el seguimiento de los trabajos y permiten crear automatizaciones de mantenimiento más precisas."
+        "title": "Mejoras en la monitorización SMART y migración de discos",
+        "message": "Las últimas actualizaciones mejoran la precisión de la monitorización SMART, la fiabilidad del estado del sidecar y la migración de discos físicos. Ahora se utiliza el historial de Recorder de Home Assistant cuando es necesario para identificar de forma segura los discos antiguos, conservando las entidades existentes, el historial y las estadísticas a largo plazo."
+      }
+    },
+    {
+      "id": "support-the-project",
+      "active": true,
+      "level": "info",
+      "title": "☕ Support the Project",
+      "message": "Proxmox Extended Sensors is free and open-source and will remain so. If you enjoy the integration and would like to support its continued development, maintenance and new features, you can buy me a coffee! https://buymeacoffee.com/javisen — Thank you for your support! ❤️",
+      "es": {
+        "title": "☕ Apoya el proyecto",
+        "message": "Proxmox Extended Sensors es gratuito y de código abierto, y seguirá siéndolo. Si disfrutas de la integración y quieres apoyar su desarrollo, mantenimiento y nuevas funcionalidades, ¡puedes invitarme a un café! https://buymeacoffee.com/javisen — ¡Gracias por tu apoyo! ❤️"
       }
     }
   ]
