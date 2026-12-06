@@ -12,7 +12,6 @@ export const spanishPageTranslations: Record<string, string> = {
   Installation: "Instalación",
   Cluster: "Clúster",
   "Project overview for the Proxmox Extended Sensors Home Assistant integration.": "Resumen del proyecto de la integración Proxmox Extended Sensors para Home Assistant.",
-  "Home Assistant Integration": "Integración para Home Assistant",
   "Public project data": "Datos públicos del proyecto",
   "Cached project data": "Datos del proyecto en caché",
   "Project data unavailable": "Datos del proyecto no disponibles",
