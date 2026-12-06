@@ -28,7 +28,9 @@ from .logic.disk_smart import DiskSmartSchedule, preferences as disk_smart_prefe
 from .logic.physical_disks import (
     BINDINGS_KEY,
     DiskIdentityError,
+    matching_hardware_identity,
     plan_disks,
+    reconcile_disk_inventories,
     smart_identity_matches,
 )
 from .logic.physical_disk_type import apply_inventory_types
@@ -181,6 +183,7 @@ async def create_proxmox_coordinator(hass, entry, client):
 
     sidecar_endpoints = {
         client.get_lm_sensors_http: "sensors",
+        client.get_sidecar_disks_http: "smart",
         client.get_smart_data_http: "smart",
         client.get_smart_disk_http: "smart",
         client.get_memory_http: "memory",
@@ -749,6 +752,7 @@ async def create_proxmox_coordinator(hass, entry, client):
 
                     if enable_physical_disks:
                         tasks.append((client.get_disks, hass, node, True))
+                        tasks.append((client.get_sidecar_disks_http, hass, node, True))
 
                     tasks.append((client.get_mounts, hass, node, True))
 
@@ -987,21 +991,18 @@ async def create_proxmox_coordinator(hass, entry, client):
                         result["node_disks"] = []
                         _mark_cleanup_confirmed(result, "node_disks")
                     else:
-                        disks = results[idx]
-                        idx += 1
+                        pve_disks = results[idx]
+                        sidecar_disks = results[idx + 1]
+                        idx += 2
 
-                        if isinstance(disks, Exception):
-                            result["node_disks"] = _last_good_non_guest_section(
-                                "node_disks", []
-                            )
-                        else:
+                        previous_disks = _last_good_non_guest_section("node_disks", [])
+                        disks, cleanup_confirmed = reconcile_disk_inventories(
+                            pve_disks, sidecar_disks, previous_disks
+                        )
+                        result["node_disks"] = disks
+                        if cleanup_confirmed:
                             result["node_disks"] = _remember_non_guest_section(
-                                "node_disks",
-                                (
-                                    [disk for disk in disks if isinstance(disk, dict)]
-                                    if isinstance(disks, list)
-                                    else []
-                                ),
+                                "node_disks", disks,
                             )
                             _mark_cleanup_confirmed(result, "node_disks")
 
@@ -1085,10 +1086,19 @@ async def create_proxmox_coordinator(hass, entry, client):
                                         )["enabled"]):
                                     continue
                                 if isinstance(response, dict) and response.get("status") == "ok":
-                                    if not smart_identity_matches(
-                                        result["disks"][path], response.get("data"),
-                                        result["disks"],
-                                    ):
+                                    inventory = result["disks"][path]
+                                    observed = response.get("data")
+                                    if inventory.get("health_source") == "ssacli":
+                                        matches = (
+                                            isinstance(observed, dict)
+                                            and observed.get("device_type") == "ssacli"
+                                            and matching_hardware_identity(inventory, observed)
+                                        )
+                                    else:
+                                        matches = smart_identity_matches(
+                                            inventory, observed, result["disks"]
+                                        )
+                                    if not matches:
                                         response = {"status": "error"}
                                 if isinstance(response, Exception):
                                     smart_batch_statuses.add("error")

@@ -71,6 +71,12 @@ Only the specified IP addresses will be allowed to access the Hardware Sidecar.
 
 The installer installs `lm-sensors` if it is missing and keeps the existing Sidecar configuration while updating the allowed IP list. SMART still requires `smartmontools` as described above.
 
+### HPE Smart Array physical drives
+
+Install HPE's `ssacli` (or `hpssacli`) on each Proxmox VE host where you want to monitor Smart Array members, and update the sidecar on those hosts. Use the vendor package for your host's OS; the sidecar installer does not install the utility. Keep physical disk monitoring enabled in the Home Assistant integration.
+
+The RAID logical volume remains visible with its physical members. For controller-only disks, Home Assistant reports health and temperature from the controller rather than ATA/NVMe SMART. A failed controller scan does not remove previously discovered disks. Older sidecars still support ordinary Proxmox disk inventory.
+
 ## 5. Check the Sidecar
 
 Check the status of the Sidecar service:

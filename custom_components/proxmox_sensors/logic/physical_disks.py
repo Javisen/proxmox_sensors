@@ -11,6 +11,10 @@ INVALID = {
     "", "unknown", "none", "null", "n/a", "na", "not available",
     "not specified", "to be filled by o.e.m.", "serialnumber", "123456789",
 }
+INVALID_CANONICAL = {
+    "", "unknown", "none", "null", "na", "notavailable", "notspecified",
+    "tobefilledbyoem", "serialnumber", "123456789",
+}
 
 
 class DiskIdentityError(ValueError):
@@ -22,9 +26,11 @@ def hardware_value(value):
         return None
     cleaned = value.strip()
     candidate = cleaned.removeprefix("0x").removeprefix("0X")
-    if (cleaned.casefold() in INVALID or not candidate
-            or re.fullmatch(r"0+", candidate)
-            or not any(c.isalnum() for c in candidate)):
+    normalized = re.sub(r"[^a-z0-9]", "", candidate.casefold())
+    if (cleaned.casefold() in INVALID or normalized in INVALID_CANONICAL
+            or not normalized
+            or re.fullmatch(r"0+", normalized)
+            or not any(c.isalnum() for c in normalized)):
         return None
     return cleaned
 
@@ -76,6 +82,81 @@ def smart_identity_matches(inventory_disk, smart_data, inventory_disks):
     return True
 
 
+def _hardware_key(kind, value):
+    value = hardware_value(value)
+    if value is None:
+        return None
+    if kind == "wwn":
+        return re.sub(r"[^a-z0-9]", "", value.casefold().removeprefix("0x"))
+    return value.casefold()
+
+
+def matching_hardware_identity(expected, observed):
+    """Require one matching shared identifier and reject any shared conflict."""
+    if not isinstance(expected, dict) or not isinstance(observed, dict):
+        return False
+    matched = False
+    for kind in ("wwn", "serial"):
+        left = _hardware_key(kind, expected.get(kind))
+        right = _hardware_key(kind, observed.get(kind))
+        if left is None or right is None:
+            continue
+        if left != right:
+            return False
+        matched = True
+    return matched
+
+
+def merge_disk_inventories(pve_disks, sidecar_disks):
+    """Combine validated PVE and controller-backed disk inventories."""
+    if not isinstance(pve_disks, list) or not isinstance(sidecar_disks, list):
+        raise DiskIdentityError("Invalid disk inventory")
+    if any(not isinstance(disk, dict) for disk in (*pve_disks, *sidecar_disks)):
+        raise DiskIdentityError("Invalid disk inventory record")
+    merged = [dict(disk) for disk in (*pve_disks, *sidecar_disks)]
+    paths = [disk.get("devpath") for disk in merged]
+    identities = [
+        {kind: _hardware_key(kind, disk.get(kind)) for kind in ("wwn", "serial")}
+        for disk in merged
+    ]
+    if (any(not isinstance(path, str) or not path.startswith("/dev/") for path in paths)
+            or any(not any(identity.values()) for identity in identities)
+            or len(set(paths)) != len(paths)):
+        raise DiskIdentityError("Disk inventories overlap or lack identity")
+    serials = set()
+    wwn_owners = {}
+    for index, identity in enumerate(identities):
+        if serial := identity["serial"]:
+            if serial in serials:
+                raise DiskIdentityError("Duplicate serial across disk inventories")
+            serials.add(serial)
+        if wwn := identity["wwn"]:
+            wwn_owners.setdefault(wwn, []).append(index)
+    for owners in wwn_owners.values():
+        if len(owners) > 1 and any(
+            index >= len(pve_disks) or not identities[index]["serial"]
+            for index in owners
+        ):
+            raise DiskIdentityError("Unproven shared WWN across disk inventories")
+    return merged
+
+
+def reconcile_disk_inventories(pve_result, sidecar_result, previous):
+    """Merge two confirmed sources or preserve the last-good snapshot."""
+    if (not isinstance(pve_result, list)
+            or not (isinstance(sidecar_result, list) or sidecar_result is None)):
+        return [dict(disk) for disk in previous], False
+    if sidecar_result is None and any(
+        disk.get("health_source") == "ssacli" for disk in previous
+    ):
+        return [dict(disk) for disk in previous], False
+    try:
+        merged = merge_disk_inventories(pve_result, sidecar_result or [])
+    except DiskIdentityError:
+        return [dict(disk) for disk in previous], False
+    return merged, True
+
+
 def _key(value):
     return value.casefold() if value else None
 
@@ -101,12 +182,12 @@ def plan_disks(scope, disks, bindings):
     wwn_counts = {}
     for disk in disks.values():
         if isinstance(disk, dict) and (wwn := hardware_value(disk.get("wwn"))):
-            key = _key(wwn)
+            key = _hardware_key("wwn", wwn)
             wwn_counts[key] = wwn_counts.get(key, 0) + 1
     bound_wwn_counts = {}
     for old in proposed.values():
         if wwn := hardware_value(old.get("wwn")):
-            key = _key(wwn)
+            key = _hardware_key("wwn", wwn)
             bound_wwn_counts[key] = bound_wwn_counts.get(key, 0) + 1
     seen = {"wwn": set(), "serial": set()}
     used = set()
@@ -117,40 +198,42 @@ def plan_disks(scope, disks, bindings):
         values = {kind: hardware_value(disk.get(kind)) for kind in ("wwn", "serial")}
         if not any(values.values()):
             raise DiskIdentityError("Disk lacks a reliable WWN or serial")
-        shared_wwn = values["wwn"] and wwn_counts[_key(values["wwn"])] > 1
+        shared_wwn = values["wwn"] and wwn_counts[_hardware_key("wwn", values["wwn"])] > 1
         if shared_wwn and not values["serial"]:
             raise DiskIdentityError("Shared disk WWN lacks a unique serial")
         if shared_wwn and any(
-            _key(old.get("wwn")) == _key(values["wwn"]) and not hardware_value(old.get("serial"))
+            _hardware_key("wwn", old.get("wwn")) == _hardware_key("wwn", values["wwn"]) and not hardware_value(old.get("serial"))
             for old in proposed.values()
         ):
             raise DiskIdentityError("Shared disk WWN has an unproven persisted binding")
         for kind, value in values.items():
             if value:
-                key = _key(value)
+                key = _hardware_key(kind, value)
                 if key in seen[kind] and not (kind == "wwn" and shared_wwn):
                     raise DiskIdentityError(f"Duplicate disk {kind}")
                 seen[kind].add(key)
         reliable_wwn = values["wwn"] and not shared_wwn and (
-            bound_wwn_counts.get(_key(values["wwn"]), 0) <= 1
+            bound_wwn_counts.get(_hardware_key("wwn", values["wwn"]), 0) <= 1
         )
         if not reliable_wwn and not values["serial"]:
             raise DiskIdentityError("Disk lacks an unambiguous serial")
         matches = [identifier for identifier, old in proposed.items()
-                   if (reliable_wwn and _key(old.get("wwn")) == _key(values["wwn"]))
+                   if (reliable_wwn and _hardware_key("wwn", old.get("wwn")) == _hardware_key("wwn", values["wwn"]))
                    or (values["serial"] and _key(old.get("serial")) == _key(values["serial"]))]
         if len(matches) > 1:
             raise DiskIdentityError("Conflicting persisted disk identities")
         if matches:
             identifier = matches[0]
             old = proposed[identifier]
-            if any(value and old.get(kind) and _key(old[kind]) != _key(value)
+            if any(value and old.get(kind)
+                   and _hardware_key(kind, old[kind]) != _hardware_key(kind, value)
                    for kind, value in values.items()):
                 raise DiskIdentityError("Contradictory disk identity")
             old.update({kind: value for kind, value in values.items() if value})
         else:
             kind = "wwn" if reliable_wwn else "serial"
-            identifier = disk_identifier(scope, kind, values[kind])
+            identifier = disk_identifier(scope, kind, (_hardware_key(kind, values[kind])
+                              if disk.get("health_source") == "ssacli" else values[kind]))
             if identifier in proposed:
                 raise DiskIdentityError("Disk identity hash collision")
             proposed[identifier] = {kind: value for kind, value in values.items() if value}
