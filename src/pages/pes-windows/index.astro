@@ -1,0 +1,111 @@
+---
+import { readdirSync } from "node:fs";
+import { resolve } from "node:path";
+import NavIcon from "../../components/NavIcon.astro";
+import AppLayout from "../../layouts/AppLayout.astro";
+import { defaultLocale, isLocale } from "../../i18n/config";
+import "../../styles/pes-windows.css";
+
+const locale = isLocale(Astro.currentLocale) ? Astro.currentLocale : defaultLocale;
+const spanish = locale === "es";
+const copy = spanish ? {
+  description: "Conoce PES Windows, la aplicación de Proxmox Extended Sensors para Windows que está en desarrollo.",
+  eyebrow: "Proxmox Extended Sensors para Windows",
+  heading: "PES Windows",
+  lead: "Una aplicación de Proxmox Extended Sensors para Windows está en desarrollo.",
+  status: "En desarrollo",
+  note: "Esta página mostrará capturas reales de la aplicación a medida que estén disponibles. Aún no se ha anunciado una fecha de lanzamiento.",
+  gallery: "Capturas de la aplicación",
+  empty: "Todavía no hay capturas publicadas.",
+  open: "Ampliar captura",
+  close: "Cerrar imagen",
+} : {
+  description: "Meet PES Windows, the Proxmox Extended Sensors application for Windows currently in development.",
+  eyebrow: "Proxmox Extended Sensors for Windows",
+  heading: "PES Windows",
+  lead: "A Proxmox Extended Sensors application for Windows is in development.",
+  status: "In development",
+  note: "This page will show real screenshots of the application as they become available. No release date has been announced.",
+  gallery: "Application screenshots",
+  empty: "No screenshots have been published yet.",
+  open: "Enlarge screenshot",
+  close: "Close image",
+};
+const baseUrl = import.meta.env.BASE_URL.endsWith("/")
+  ? import.meta.env.BASE_URL : `${import.meta.env.BASE_URL}/`;
+const screenshotFiles = readdirSync(resolve(process.cwd(), "public/images/pes-windows"))
+  .filter((name) => /\.(png|jpe?g|webp|avif)$/i.test(name))
+  .sort((a, b) => a.localeCompare(b));
+const screenshots = screenshotFiles.map((file) => ({
+  src: `${baseUrl}images/pes-windows/${encodeURIComponent(file)}`,
+  title: file.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " "),
+}));
+---
+
+<AppLayout title={copy.heading} description={copy.description} hidePageHeader contentClass="pes-windows-content">
+  <div class="pes-windows-page">
+    <section class="pes-windows-hero" aria-labelledby="pes-windows-title">
+      <div class="pes-windows-hero__copy">
+        <p class="pes-windows-eyebrow">{copy.eyebrow}</p>
+        <h1 id="pes-windows-title">{copy.heading}</h1>
+        <p class="pes-windows-lead">{copy.lead}</p>
+        <p class="pes-windows-status"><span aria-hidden="true"></span>{copy.status}</p>
+      </div>
+      <div class="pes-windows-hero__mark" aria-hidden="true">
+        <NavIcon name="windows" size={110} />
+      </div>
+    </section>
+
+    <p class="pes-windows-note">{copy.note}</p>
+
+    <section class="pes-windows-gallery" aria-labelledby="pes-windows-gallery-title">
+      <div class="pes-windows-gallery__heading">
+        <p class="pes-windows-eyebrow">PES Windows</p>
+        <h2 id="pes-windows-gallery-title">{copy.gallery}</h2>
+      </div>
+      {screenshots.length ? (
+        <div class="pes-windows-gallery__grid">
+          {screenshots.map((shot) => (
+            <a href={shot.src} class="pes-windows-gallery__item" data-pes-image data-caption={shot.title} aria-label={`${copy.open}: ${shot.title}`}>
+              <img src={shot.src} alt={`${copy.heading}: ${shot.title}`} loading="lazy" decoding="async" />
+              <span>{shot.title}</span>
+            </a>
+          ))}
+        </div>
+      ) : <p class="pes-windows-gallery__empty">{copy.empty}</p>}
+    </section>
+  </div>
+
+  {screenshots.length > 0 && (
+    <dialog class="pes-windows-lightbox" data-pes-lightbox aria-labelledby="pes-windows-lightbox-caption">
+      <button type="button" class="pes-windows-lightbox__close" data-pes-close aria-label={copy.close}>×</button>
+      <figure>
+        <img data-pes-full alt="" />
+        <figcaption id="pes-windows-lightbox-caption" data-pes-caption></figcaption>
+      </figure>
+    </dialog>
+  )}
+
+  <script>
+    const dialog = document.querySelector<HTMLDialogElement>("[data-pes-lightbox]");
+    const full = document.querySelector<HTMLImageElement>("[data-pes-full]");
+    const caption = document.querySelector<HTMLElement>("[data-pes-caption]");
+    let opener: HTMLAnchorElement | null = null;
+    document.querySelectorAll<HTMLAnchorElement>("[data-pes-image]").forEach((link) => {
+      link.addEventListener("click", (event) => {
+        if (!dialog || !full || !caption || !dialog.showModal) return;
+        event.preventDefault();
+        opener = link;
+        full.src = link.href;
+        full.alt = link.querySelector("img")?.alt ?? "";
+        caption.textContent = link.dataset.caption ?? "";
+        dialog.showModal();
+      });
+    });
+    dialog?.querySelector("[data-pes-close]")?.addEventListener("click", () => dialog.close());
+    dialog?.addEventListener("click", (event) => {
+      if (event.target === dialog) dialog.close();
+    });
+    dialog?.addEventListener("close", () => opener?.focus());
+  </script>
+</AppLayout>

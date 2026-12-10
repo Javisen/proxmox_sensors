@@ -1,0 +1,202 @@
+.pes-windows-content {
+  width: min(100%, 88rem);
+  margin-inline: auto;
+}
+
+.pes-windows-page {
+  display: grid;
+  gap: clamp(2rem, 5vw, 4rem);
+  min-width: 0;
+  padding: clamp(1.25rem, 4vw, 3.5rem);
+}
+
+.pes-windows-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(10rem, 0.6fr);
+  align-items: center;
+  gap: clamp(1.5rem, 4vw, 4rem);
+  padding: clamp(1.5rem, 5vw, 4rem);
+  border: 1px solid var(--border-default);
+  border-radius: 1.5rem;
+  background: radial-gradient(circle at 85% 20%, var(--accent-proxmox-soft), transparent 22rem), var(--bg-panel);
+  box-shadow: var(--shadow-panel);
+}
+
+.pes-windows-eyebrow {
+  margin: 0 0 0.8rem;
+  color: var(--accent-proxmox);
+  font-size: 0.78rem;
+  font-weight: 750;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.pes-windows-hero h1 {
+  margin: 0;
+  font-size: clamp(2.6rem, 7vw, 5.3rem);
+  line-height: 1.05;
+  letter-spacing: -0.045em;
+}
+
+.pes-windows-lead {
+  max-width: 38rem;
+  margin: 1.4rem 0 1.8rem;
+  color: var(--text-secondary);
+  font-size: clamp(1.06rem, 2vw, 1.3rem);
+}
+
+.pes-windows-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  margin: 0;
+  padding: 0.45rem 0.8rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  color: var(--status-warning);
+  background: var(--status-warning-soft);
+  font-size: 0.88rem;
+  font-weight: 700;
+}
+
+.pes-windows-status span {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.pes-windows-hero__mark {
+  display: grid;
+  place-items: center;
+  min-height: 14rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 1.2rem;
+  color: var(--text-primary);
+  background: var(--bg-tile);
+}
+
+.pes-windows-hero__mark .icon {
+  width: clamp(5rem, 12vw, 8rem);
+  height: auto;
+}
+
+.pes-windows-note {
+  max-width: 54rem;
+  margin: 0;
+  color: var(--text-secondary);
+  line-height: 1.7;
+}
+
+.pes-windows-gallery__heading h2 {
+  margin: 0;
+  font-size: clamp(1.7rem, 3vw, 2.4rem);
+  letter-spacing: -0.025em;
+}
+
+.pes-windows-gallery__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  gap: 1.2rem;
+  margin-top: 1.6rem;
+}
+
+.pes-windows-gallery__item {
+  display: grid;
+  gap: 0.85rem;
+  min-width: 0;
+  padding: 0.7rem;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-medium);
+  background: var(--bg-panel);
+  text-decoration: none;
+  transition: border-color var(--transition-fast), transform var(--transition-fast);
+}
+
+.pes-windows-gallery__item:hover {
+  border-color: var(--accent-proxmox);
+  transform: translateY(-2px);
+}
+
+.pes-windows-gallery__item img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: contain;
+  border-radius: var(--radius-small);
+  background: var(--bg-app);
+}
+
+.pes-windows-gallery__item span {
+  padding: 0 0.3rem 0.2rem;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.pes-windows-gallery__empty {
+  margin: 1.6rem 0 0;
+  padding: clamp(1.4rem, 3vw, 2rem);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-medium);
+  color: var(--text-secondary);
+  background: var(--bg-panel);
+}
+
+.pes-windows-lightbox {
+  width: min(94vw, 88rem);
+  max-height: 92vh;
+  padding: 1rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-medium);
+  color: var(--text-primary);
+  background: var(--bg-panel);
+}
+
+.pes-windows-lightbox::backdrop {
+  background: rgba(0, 0, 0, 0.84);
+}
+
+.pes-windows-lightbox__close {
+  display: block;
+  margin: 0 0 0.75rem auto;
+  padding: 0.25rem 0.7rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-small);
+  background: var(--bg-interactive);
+  cursor: pointer;
+  font-size: 1.5rem;
+}
+
+.pes-windows-lightbox figure {
+  margin: 0;
+}
+
+.pes-windows-lightbox img {
+  display: block;
+  max-width: 100%;
+  max-height: 75vh;
+  margin-inline: auto;
+  object-fit: contain;
+}
+
+.pes-windows-lightbox figcaption {
+  margin-top: 0.75rem;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 42rem) {
+  .pes-windows-hero {
+    grid-template-columns: 1fr;
+  }
+
+  .pes-windows-hero__mark {
+    min-height: 9rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pes-windows-gallery__item {
+    transition: none;
+  }
+}

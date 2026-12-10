@@ -7,6 +7,7 @@ export type NavigationIcon =
   | "docs"
   | "development"
   | "install"
+  | "windows"
   | "github";
 
 export interface NavigationItem {
@@ -32,4 +33,5 @@ export const navigationItems: NavigationItem[] = [
     icon: "github",
     external: true,
   },
+  { label: "PES Windows", href: "/pes-windows/", icon: "windows" },
 ];
