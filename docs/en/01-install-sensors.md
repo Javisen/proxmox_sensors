@@ -71,6 +71,52 @@ Only the specified IP addresses will be allowed to access the Hardware Sidecar.
 
 The installer installs `lm-sensors` if it is missing and keeps the existing Sidecar configuration while updating the allowed IP list. SMART still requires `smartmontools` as described above.
 
+### Optional SMART scan settings
+
+These settings control the full SMART scan behind `/smart`, `/smart-extended` and the full `/health` report. Home Assistant only uses `/smart` when **physical disks** is turned off in the integration. With physical disks on (the default), each disk is read on its own through `/smart-disk` and these settings don't change anything.
+
+To change one, add the line to `/etc/proxmox-sensors/sidecar.conf` and restart the Sidecar:
+
+```bash
+systemctl restart pve-sensors.service
+```
+
+Leave a setting out to use its default. Rerunning the installer keeps these lines. A bad value is logged and the default is used instead. `journalctl -u pve-sensors.service` shows the values in use at startup.
+
+| Setting | Default | Allowed | What it does |
+|---|---|---|---|
+| `SMART_CACHE_SECONDS` | `300` | `0`-`86400` | How long a scan is reused. `0` turns caching off and every request scans live. |
+| `SMART_BACKGROUND_REFRESH` | `off` | `on`/`off` | `on` rescans on a timer even when nothing asks. |
+| `SMART_STANDBY_PROTECT` | `on` | `on`/`off` | Leaves spun-down disks asleep instead of waking them for a scan. |
+| `SMART_FORCE_READ_HOURS` | `0` | `0`-`8760` | Wakes a sleeping disk for one read if it hasn't had one in this many hours. `0` never does. |
+| `SMART_SCAN_WORKERS` | `2` | `1`-`8` | How many disks a scan reads at the same time. |
+
+**`SMART_CACHE_SECONDS`**: a full scan reads every disk, which takes ~3s per SAS disk, so a 14-disk box needs ~40s. Without a cache every request pays that, and Home Assistant gives up after 15s. With the cache, a request gets the last scan immediately while it's younger than this value. Once it's past half this age, the next request also starts a new scan in the background. Past this age, a request waits up to 10s for a fresh scan, and gets the older data if the scan takes longer. Data older than three times this value is never served. The first request after a restart gets `SMART scan in progress` if the scan doesn't finish within 10s. A failed scan is retried after this many seconds.
+
+**`SMART_BACKGROUND_REFRESH`**: with `off`, scans only run when something requests SMART data. With `on`, the Sidecar also rescans every `SMART_CACHE_SECONDS` by itself, so answers are always ready, but disks get read on a timer whether or not anything uses the data. Only worth it for large arrays polled through `/smart`. Ignored when `SMART_CACHE_SECONDS=0`.
+
+**`SMART_STANDBY_PROTECT`**: checks each disk's power state first, the same way the "Protect HDD standby" switch does for `/smart-disk`. A disk in standby is skipped and keeps its last data, marked with `"standby": true`. SSDs, NVMe drives and disks that can't report a power state are read as usual. A disk that doesn't respond at all shows up without SMART data, not as asleep. Turn this off only if your disks never spin down.
+
+**`SMART_FORCE_READ_HOURS`**: a disk that stays asleep is never SMART-checked, so a disk that fails while spun down isn't noticed until something wakes it (normal I/O, a ZFS scrub, or this setting). `24` gives each sleeping disk one full read per day, counted from its last successful read, or from Sidecar startup if it hasn't been read yet. Only applies when `SMART_STANDBY_PROTECT` is on, and only when a scan runs.
+
+**`SMART_SCAN_WORKERS`**: `1` reads disks one at a time. More workers make a scan faster on boxes with lots of disks, until the controller becomes the bottleneck. On boxes with spin-down, it also means more disks get woken at once when a scan does read them. 2-8 is a sane range. To pick a value, time a scan at a few settings and stop where it stops getting faster:
+
+```bash
+time (smartctl --scan-open | awk '{print $1, $3}' | xargs -P4 -n2 sh -c 'smartctl -a -d "$1" -j "$0" > /dev/null')
+```
+
+Change `-P4` to the number of workers you want to test.
+
+Each disk in the scan also includes `standby`, `last_read` (Unix time of its last real read) and `data_age_seconds`.
+
+Example for a large SAS array that never spins down and is polled through `/smart`:
+
+```ini
+SMART_BACKGROUND_REFRESH=on
+SMART_STANDBY_PROTECT=off
+SMART_SCAN_WORKERS=4
+```
+
 ## 5. Check the Sidecar
 
 Check the status of the Sidecar service:
