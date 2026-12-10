@@ -1,102 +1,77 @@
-
 {
-  "version": "5.2.3",
+  "version": "5.2.6",
   "release_status": "development",
   "items": [
     {
-      "id": "pve-active-tasks",
+      "id": "sidecar-smart-performance",
       "active": true,
       "status": "completed",
       "progress": null,
-      "title": "PVE Active Tasks and Completion Monitoring",
-      "message": "New Proxmox VE task monitoring sensors to track active operations and detect task completion, including backup jobs. Provides better visibility into running tasks and their final status, enabling more reliable Home Assistant automations.",
+      "title": "Sidecar SMART Performance Improvements (#89)",
+      "message": "Improved SMART monitoring performance through parallel disk scanning, configurable caching and better control of concurrent requests. Includes HDD standby protection and optional advanced settings for systems with large disk arrays. Special thanks to @melophat for this contribution.",
       "es": {
-        "title": "Sensores de tareas activas y finalización en PVE",
-        "message": "Nuevos sensores para monitorizar las tareas de Proxmox VE, detectar operaciones en ejecución y conocer cuándo finalizan, incluidos los trabajos de backup. Mejoran la supervisión de las tareas y su estado final, facilitando automatizaciones más fiables en Home Assistant."
+        "title": "Mejoras de rendimiento SMART del Sidecar (#89)",
+        "message": "Mejorado el rendimiento de la monitorización SMART mediante escaneos paralelos de discos, caché configurable y un mejor control de las peticiones simultáneas. Incluye protección del reposo de los HDD y parámetros avanzados opcionales para sistemas con grandes conjuntos de discos. Especial agradecimiento a @melophat por su contribución."
       }
     },
     {
-      "id": "pbs-active-tasks",
+      "id": "pbs-local-timezone",
       "active": true,
-      "status": "completed",
+      "status": "testing",
       "progress": null,
-      "title": "PBS Active Tasks and Completion Monitoring",
-      "message": "Independent task monitoring sensors for Proxmox Backup Server. Track running maintenance and backup-related operations, detect completion and expose task status to Home Assistant, improving the monitoring of PBS jobs and maintenance workflows.",
+      "title": "PBS Local Time Zone Correction (#91)",
+      "message": "Updated PBS task timestamps to use the local time zone configured in Home Assistant instead of UTC, improving the accuracy and readability of backup and maintenance information. Thanks to @tommygun333 for this contribution.",
       "es": {
-        "title": "Sensores de tareas activas y finalización en PBS",
-        "message": "Sensores independientes para monitorizar las tareas de Proxmox Backup Server. Permiten supervisar operaciones de mantenimiento y backup en ejecución, detectar su finalización y consultar su estado desde Home Assistant, mejorando el seguimiento de los trabajos de PBS."
+        "title": "Corrección de la zona horaria local en PBS (#91)",
+        "message": "Actualizadas las fechas y horas de las tareas de PBS para utilizar la zona horaria local configurada en Home Assistant en lugar de UTC, mejorando la presentación de la información de backup y mantenimiento. Gracias a @tommygun333 por su contribución."
       }
     },
     {
-      "id": "guest-migration-orphan-cleanup",
+      "id": "pes-windows-development",
       "active": true,
-      "status": "completed",
+      "status": "development",
       "progress": null,
-      "title": "Orphan Device Cleanup After VM and CT Migrations",
-      "message": "Fixed the persistence of empty source-node devices after guest migrations and Home Assistant restarts. The integration can now recover pending cleanup for completed migrations, removing confirmed orphan devices while preserving entity identities, history, dashboards and automations. Validated with a real CT migration.",
+      "title": "Proxmox Extended Sensors for Windows",
+      "message": "Development has started on a native Windows application for Proxmox administration and monitoring. Built with C# and WinUI 3, PES Windows aims to provide an intuitive and independent management experience for administrators and homelab enthusiasts.",
       "es": {
-        "title": "Limpieza de dispositivos huérfanos tras migraciones",
-        "message": "Corregida la persistencia de dispositivos vacíos en el nodo de origen después de migraciones de VM y CT y reinicios de Home Assistant. La integración puede recuperar limpiezas pendientes de migraciones completadas y eliminar dispositivos huérfanos confirmados, conservando las identidades de las entidades, el historial, los dashboards y las automatizaciones. Validado con una migración real de CT."
+        "title": "Proxmox Extended Sensors para Windows",
+        "message": "Iniciado el desarrollo de una aplicación nativa para Windows destinada a la administración y supervisión de Proxmox. Desarrollada con C# y WinUI 3, PES Windows tiene como objetivo ofrecer una experiencia de gestión intuitiva e independiente para administradores y entusiastas de los homelabs."
       }
     },
     {
-      "id": "perc-raid-duplicate-wwn",
+      "id": "pes-windows-authentication",
       "active": true,
       "status": "completed",
       "progress": null,
-      "title": "Dell PERC RAID Disk Identification Fix",
-      "message": "Prepared a fix for physical disk identification on Dell PERC RAID controllers where virtual disks can expose duplicate WWN identifiers. Improves disk matching and migration handling in these configurations. External validation is pending.",
+      "title": "PES Windows – Authentication and Secure Connections",
+      "message": "Initial Proxmox VE connectivity implemented, including authentication using API tokens or username and password, together with TLS certificate handling.",
       "es": {
-        "title": "Corrección de identificación de discos Dell PERC RAID",
-        "message": "Preparada una corrección para la identificación de discos físicos en controladoras Dell PERC RAID, donde los discos virtuales pueden presentar identificadores WWN duplicados. Mejora la correspondencia y migración de discos en estas configuraciones. Pendiente de validación externa."
+        "title": "PES Windows – Autenticación y conexiones seguras",
+        "message": "Implementada la conectividad inicial con Proxmox VE, incluyendo autenticación mediante tokens API o usuario y contraseña, junto con la gestión de certificados TLS."
       }
     },
     {
-      "id": "sidecar-degraded-status",
+      "id": "pes-windows-node-dashboard",
       "active": true,
-      "status": "completed",
+      "status": "development",
       "progress": null,
-      "title": "Sidecar Degraded Status Investigation",
-      "message": "Investigating cases where the Proxmox sidecar reports a degraded state despite its monitoring functionality remaining operational. Additional diagnostic information is being collected to identify the cause and determine the appropriate correction.",
+      "title": "PES Windows – Node Monitoring Dashboard",
+      "message": "Development of the native node monitoring dashboard is underway, providing access to Proxmox VE node information, resource usage and system status through a modern Windows interface.",
       "es": {
-        "title": "Investigación del estado degradado del sidecar",
-        "message": "En investigación los casos en los que el sidecar de Proxmox muestra un estado degradado a pesar de mantener operativa su funcionalidad de monitorización. Se está recopilando información de diagnóstico para identificar la causa y determinar la corrección adecuada."
+        "title": "PES Windows – Panel de monitorización de nodos",
+        "message": "En desarrollo el panel nativo de monitorización de nodos, que proporciona acceso a la información de los nodos Proxmox VE, el consumo de recursos y el estado del sistema mediante una interfaz moderna de Windows."
       }
     },
     {
-      "id": "ugreen-usb-smart-standby",
+      "id": "pes-windows-guest-management",
       "active": true,
-      "status": "completed",
+      "status": "planned",
       "progress": null,
-      "title": "UGREEN USB SMART Compatibility and HDD Standby Fix",
-      "message": "Fixed SMART detection for UGREEN USB storage adapters using Realtek controllers, including device ID 0bda:9201. Updated sidecar handling also addresses HDD standby protection to avoid unnecessary disk wake-ups. SMART detection has been externally validated; final confirmation of the standby fix is pending.",
+      "title": "PES Windows – Virtual Machine and Container Management",
+      "message": "Upcoming development will focus on dedicated virtual machine and LXC container views, management controls and step-by-step creation wizards designed to simplify everyday Proxmox administration.",
       "es": {
-        "title": "Corrección SMART USB UGREEN y reposo de HDD",
-        "message": "Corregida la detección SMART de adaptadores de almacenamiento USB UGREEN con controladoras Realtek, incluido el identificador 0bda:9201. La actualización del sidecar también corrige la protección del reposo de los HDD para evitar activaciones innecesarias. La detección SMART cuenta con validación externa; queda pendiente la confirmación final de la corrección del reposo."
-      }
-    },
-    {
-      "id": "disabled-entities-persistence",
-      "active": true,
-      "status": "completed",
-      "progress": null,
-      "title": "Preserve Disabled Entities Across Updates",
-      "message": "Fixed an issue where entities explicitly disabled in Home Assistant could become enabled again after integration updates. The correction preserves user-defined entity states and has passed local regression tests. External validation is pending.",
-      "es": {
-        "title": "Conservación de entidades deshabilitadas tras actualizaciones",
-        "message": "Corregido un problema por el que las entidades deshabilitadas expresamente en Home Assistant podían volver a habilitarse después de actualizar la integración. La corrección respeta la configuración establecida por el usuario y ha superado las pruebas de regresión locales. Pendiente de validación externa."
-      }
-    },
-    {
-      "id": "physical-disk-statistics-helper-conflict",
-      "active": true,
-      "status": "completed",
-      "progress": null,
-      "title": "Physical Disk Registry Ownership Conflict with Statistics Helpers (#97)",
-      "message": "Investigating an issue where creating a native Home Assistant Statistics helper from a physical disk temperature sensor can cause the disk device and its entities to become unavailable after restarting Home Assistant. Initial findings suggest a possible false Registry ownership conflict when the helper is associated with the same device. The issue is being investigated for resolution before the V5.2.3 release.",
-      "es": {
-        "title": "Conflicto de propiedad del registro con ayudantes de estadísticas (#97)",
-        "message": "En investigación un problema por el que crear un ayudante nativo de estadísticas de Home Assistant a partir de un sensor de temperatura de un disco físico puede provocar que el dispositivo y sus entidades queden no disponibles después de reiniciar Home Assistant. Los primeros indicios apuntan a un posible falso conflicto de propiedad en el registro cuando el ayudante se asocia al mismo dispositivo. Se está investigando para resolverlo antes de publicar la versión V5.2.3."
+        "title": "PES Windows – Gestión de máquinas virtuales y contenedores",
+        "message": "Las próximas fases de desarrollo se centrarán en vistas específicas para máquinas virtuales y contenedores LXC, controles de administración y asistentes de creación paso a paso diseñados para simplificar la administración diaria de Proxmox."
       }
     }
   ]
