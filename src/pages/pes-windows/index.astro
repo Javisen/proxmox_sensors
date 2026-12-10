@@ -1,8 +1,7 @@
 ---
-import { readdirSync } from "node:fs";
-import { resolve } from "node:path";
 import NavIcon from "../../components/NavIcon.astro";
 import AppLayout from "../../layouts/AppLayout.astro";
+import { pesWindowsGallery } from "../../data/pesWindowsGallery";
 import { defaultLocale, isLocale } from "../../i18n/config";
 import "../../styles/pes-windows.css";
 
@@ -14,9 +13,8 @@ const copy = spanish ? {
   heading: "PES Windows",
   lead: "Una aplicación de Proxmox Extended Sensors para Windows está en desarrollo.",
   status: "En desarrollo",
-  note: "Esta página mostrará capturas reales de la aplicación a medida que estén disponibles. Aún no se ha anunciado una fecha de lanzamiento.",
+  note: "Explora capturas reales de la aplicación en desarrollo. Aún no se ha anunciado una fecha de lanzamiento.",
   gallery: "Capturas de la aplicación",
-  empty: "Todavía no hay capturas publicadas.",
   open: "Ampliar captura",
   close: "Cerrar imagen",
 } : {
@@ -25,21 +23,25 @@ const copy = spanish ? {
   heading: "PES Windows",
   lead: "A Proxmox Extended Sensors application for Windows is in development.",
   status: "In development",
-  note: "This page will show real screenshots of the application as they become available. No release date has been announced.",
+  note: "Explore real screenshots of the application in development. No release date has been announced.",
   gallery: "Application screenshots",
-  empty: "No screenshots have been published yet.",
   open: "Enlarge screenshot",
   close: "Close image",
 };
 const baseUrl = import.meta.env.BASE_URL.endsWith("/")
   ? import.meta.env.BASE_URL : `${import.meta.env.BASE_URL}/`;
-const screenshotFiles = readdirSync(resolve(process.cwd(), "public/images/pes-windows"))
-  .filter((name) => /\.(png|jpe?g|webp|avif)$/i.test(name))
-  .sort((a, b) => a.localeCompare(b));
-const screenshots = screenshotFiles.map((file) => ({
-  src: `${baseUrl}images/pes-windows/${encodeURIComponent(file)}`,
-  title: file.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " "),
+const galleryGroups = pesWindowsGallery.map((group) => ({
+  id: group.id,
+  title: group.title[locale],
+  screenshots: group.screenshots.map((shot) => ({
+    src: `${baseUrl}images/pes-windows/${encodeURIComponent(shot.file)}`,
+    title: shot.title[locale],
+    description: shot.description[locale],
+    width: shot.width,
+    height: shot.height,
+  })),
 }));
+const screenshots = galleryGroups.flatMap((group) => group.screenshots);
 ---
 
 <AppLayout title={copy.heading} description={copy.description} hidePageHeader contentClass="pes-windows-content">
@@ -63,16 +65,20 @@ const screenshots = screenshotFiles.map((file) => ({
         <p class="pes-windows-eyebrow">PES Windows</p>
         <h2 id="pes-windows-gallery-title">{copy.gallery}</h2>
       </div>
-      {screenshots.length ? (
-        <div class="pes-windows-gallery__grid">
-          {screenshots.map((shot) => (
-            <a href={shot.src} class="pes-windows-gallery__item" data-pes-image data-caption={shot.title} aria-label={`${copy.open}: ${shot.title}`}>
-              <img src={shot.src} alt={`${copy.heading}: ${shot.title}`} loading="lazy" decoding="async" />
-              <span>{shot.title}</span>
-            </a>
-          ))}
-        </div>
-      ) : <p class="pes-windows-gallery__empty">{copy.empty}</p>}
+      {galleryGroups.map((group) => (
+        <section class="pes-windows-gallery__group" aria-labelledby={`pes-windows-${group.id}`}>
+          <h3 id={`pes-windows-${group.id}`}>{group.title}</h3>
+          <div class="pes-windows-gallery__grid">
+            {group.screenshots.map((shot) => (
+              <a href={shot.src} class="pes-windows-gallery__item" data-pes-image data-caption={shot.title} aria-label={`${copy.open}: ${shot.title}`}>
+                <img src={shot.src} alt={shot.description} width={shot.width} height={shot.height} loading="lazy" decoding="async" />
+                <span>{shot.title}</span>
+                <p>{shot.description}</p>
+              </a>
+            ))}
+          </div>
+        </section>
+      ))}
     </section>
   </div>
 

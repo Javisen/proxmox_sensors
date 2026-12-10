@@ -1,5 +1,5 @@
 # PES Windows screenshots
 
-Place real, approved PES Windows screenshots in this directory. The website gallery automatically includes `.png`, `.jpg`, `.jpeg`, `.webp` and `.avif` files at build time. Use short descriptive filenames (for example `main-window.png`); the filename becomes the visible caption in both languages. Avoid personal or laboratory data in the images.
+The eight real PES Windows screenshots are displayed in the Dashboard and Infrastructure groups, in numeric order. Their English and Spanish titles, descriptions and intrinsic dimensions are defined in `src/data/pesWindowsGallery.ts`.
 
-The gallery is intentionally empty until actual screenshots are added. Clicking a thumbnail opens its full image in an accessible dialog, with the direct image link as a fallback.
+When adding another approved screenshot, place it here and add its file, group, dimensions and bilingual description to that data file. Clicking a thumbnail opens its full image in an accessible dialog, with the direct image link as a fallback.
