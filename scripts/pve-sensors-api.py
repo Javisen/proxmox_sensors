@@ -215,8 +215,6 @@ def _cached_hba_temps():
 
 
 STANDBY = object()
-_scan_listing = None
-_scan_devices = []
 
 
 def _standby_args():
@@ -226,29 +224,20 @@ def _standby_args():
 
 def _smart_devices():
     """(path, type) for every disk smartctl finds."""
-    global _scan_listing, _scan_devices
-    # --scan-open talks to each disk to guess its type, which can spin up sleeping ones.
-    # plain --scan doesn't, so only redo the open when that list changes
-    listing = None
-    if SMART_STANDBY_PROTECT:
-        listing = subprocess.run(
-            ["smartctl", "--scan"], capture_output=True, text=True, timeout=20
-        ).stdout
-        if listing == _scan_listing:
-            return list(_scan_devices)
-
     result = subprocess.run(
-        ["smartctl", "--scan-open"], capture_output=True, text=True, timeout=20
+        ["smartctl", "--scan" if SMART_STANDBY_PROTECT else "--scan-open"],
+        capture_output=True, text=True, timeout=20,
     )
+    if result.returncode != 0:
+        raise RuntimeError("SMART device listing failed")
     devices = []
-    if result.returncode == 0:
-        for line in result.stdout.strip().split("\n"):
-            if line and not line.startswith("#"):
-                parts = line.split()
-                if len(parts) >= 3:
-                    devices.append((parts[0], parts[2]))
-    if listing is not None and devices:
-        _scan_listing, _scan_devices = listing, devices
+    for line in result.stdout.splitlines():
+        parts = line.split("#", 1)[0].split()
+        if not parts:
+            continue
+        if len(parts) < 3 or parts[1] != "-d" or not parts[0].startswith("/dev/"):
+            raise ValueError("Invalid SMART device listing")
+        devices.append((parts[0], parts[2]))
     return devices
 
 
@@ -256,12 +245,7 @@ def _read_disk(device, device_type, protect, timeout=10):
     """Parsed SMART data for one disk, STANDBY if it was asleep and left alone, or None."""
     standby = _standby_args() if protect else []
     try:
-        if device_type == "scsi":
-            base_cmd = ["smartctl", *standby, "-a", "-d", "scsi"]
-        elif device_type == "nvme":
-            base_cmd = ["smartctl", *standby, "-a", "-d", "nvme"]
-        else:
-            base_cmd = ["smartctl", *standby, "-a", "-d", "sat"]
+        base_cmd = ["smartctl", *standby, "-a", "-d", device_type]
 
         cmd_json = base_cmd + ["-j", device]
         result = subprocess.run(
@@ -283,14 +267,14 @@ def _read_disk(device, device_type, protect, timeout=10):
         ):
             return Handler._parse_smart_info(disk_info, result.returncode)
 
-        cmd_info = ["smartctl", *standby, "-i", device]
+        cmd_info = ["smartctl", *standby, "-i", "-d", device_type, device]
         result_info = subprocess.run(
             cmd_info, capture_output=True, text=True, timeout=timeout
         )
         if protect and result_info.returncode == 3:
             return STANDBY
         if result_info.stdout.strip() and not result_info.returncode & 3:
-            return Handler._parse_basic_info_text(result_info.stdout, result.returncode)
+            return Handler._parse_basic_info_text(result_info.stdout, result_info.returncode)
 
     except (OSError, subprocess.TimeoutExpired, TypeError, ValueError):
         pass
@@ -341,18 +325,6 @@ def scan_smart(previous, started_at):
                     "path": device,
                 }
 
-        if not smart_data:
-            basic_checks = [
-                ("/dev/sda", "sat"),
-                ("/dev/nvme0", "nvme"),
-            ]
-
-            for device, dev_type in basic_checks:
-                device_key = device.replace("/dev/", "")
-                info = _read_disk(device, dev_type, SMART_STANDBY_PROTECT, timeout=5)
-                if isinstance(info, dict):
-                    smart_data[device_key] = info
-
         return smart_data
 
     except Exception as e:
@@ -393,7 +365,7 @@ class SmartCache:
         with self._lock:
             if self._data is not None and self._scanned_at >= asked_at:
                 return self._copy(self._data)
-        if usable:
+        if usable and time.monotonic() - self._scanned_at < 3 * SMART_CACHE_SECONDS:
             return self._copy(data)
         if done and not done.is_set():
             return {"error": "SMART scan in progress, try again shortly"}

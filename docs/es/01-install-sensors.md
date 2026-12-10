@@ -71,6 +71,22 @@ Solo las direcciones IP especificadas podrán acceder al Hardware Sidecar.
 
 El instalador instala `lm-sensors` si falta y conserva la configuración existente del Sidecar al actualizar la lista de IP autorizadas. SMART sigue necesitando `smartmontools`, como se indica arriba.
 
+### Ajustes opcionales del escaneo SMART
+
+Estos parámetros de `/etc/proxmox-sensors/sidecar.conf` afectan al escaneo SMART básico compartido por `/smart`, `/smart-extended` y el informe completo de `/health`. `/smart-extended` puede hacer consultas adicionales por disco. Home Assistant solo usa `/smart` cuando la opción de discos físicos está desactivada; con esa opción activa utiliza `/smart-disk` por disco y estos parámetros no le afectan. El instalador conserva los parámetros al actualizar. Tras cambiarlos, reinicia `pve-sensors.service`; los valores efectivos aparecen al inicio en `journalctl -u pve-sensors.service`.
+
+| Parámetro | Valor predeterminado | Valores admitidos | Efecto |
+|---|---|---|---|
+| `SMART_CACHE_SECONDS` | `300` | `0`-`86400` | Duración de la caché; `0` obliga a escanear en cada petición. |
+| `SMART_BACKGROUND_REFRESH` | `off` | `on`/`off` | Con `on`, escanea periódicamente aunque nadie consulte SMART. |
+| `SMART_STANDBY_PROTECT` | `on` | `on`/`off` | Evita leer discos en reposo durante el escaneo global. |
+| `SMART_FORCE_READ_HOURS` | `0` | `0`-`8760` | Fuerza una lectura tras ese tiempo sin lectura válida; `0` nunca despierta un disco por este motivo. |
+| `SMART_SCAN_WORKERS` | `2` | `1`-`8` | Número de discos leídos en paralelo. |
+
+El modo protegido descubre dispositivos con `smartctl --scan` y nunca usa `--scan-open`, cuya detección puede despertar discos. Conserva los últimos datos de los discos en reposo con `standby: true`. Algunos controladores pueden requerir una detección más profunda: comprueba que aparecen todos tus discos en TESTING. Con la protección desactivada vuelve a permitirse `--scan-open`. Una respuesta fallida del listado no sustituye los datos válidos de la caché. Los valores inválidos se registran y se sustituyen por los predeterminados.
+
+La caché entrega la lectura anterior de inmediato mientras es reciente. Al superar la mitad del intervalo, una petición inicia una actualización en segundo plano. Una petición con la caché caducada espera hasta diez segundos y puede recibir la lectura anterior si todavía no triplica el intervalo configurado. Una primera petición sin lectura disponible puede indicar que el escaneo sigue en curso. El refresco periódico solo funciona si la caché está activada. Aumentar los trabajadores puede acelerar el escaneo, pero también permite despertar más discos a la vez cuando se hace una lectura.
+
 ## 5. Comprobar el Sidecar
 
 Comprueba el estado del servicio Sidecar:

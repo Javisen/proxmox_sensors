@@ -73,7 +73,7 @@ The installer installs `lm-sensors` if it is missing and keeps the existing Side
 
 ### Optional SMART scan settings
 
-These settings control the full SMART scan behind `/smart`, `/smart-extended` and the full `/health` report. Home Assistant only uses `/smart` when **physical disks** is turned off in the integration. With physical disks on (the default), each disk is read on its own through `/smart-disk` and these settings don't change anything.
+These settings control the shared basic SMART scan behind `/smart`, `/smart-extended` and the full `/health` report. `/smart-extended` may still make additional per-disk detail requests. Home Assistant only uses `/smart` when **physical disks** is turned off in the integration. With physical disks on (the default), each disk is read on its own through `/smart-disk` and these settings don't change anything.
 
 To change one, add the line to `/etc/proxmox-sensors/sidecar.conf` and restart the Sidecar:
 
@@ -95,17 +95,11 @@ Leave a setting out to use its default. Rerunning the installer keeps these line
 
 **`SMART_BACKGROUND_REFRESH`**: with `off`, scans only run when something requests SMART data. With `on`, the Sidecar also rescans every `SMART_CACHE_SECONDS` by itself, so answers are always ready, but disks get read on a timer whether or not anything uses the data. Only worth it for large arrays polled through `/smart`. Ignored when `SMART_CACHE_SECONDS=0`.
 
-**`SMART_STANDBY_PROTECT`**: checks each disk's power state first, the same way the "Protect HDD standby" switch does for `/smart-disk`. A disk in standby is skipped and keeps its last data, marked with `"standby": true`. SSDs, NVMe drives and disks that can't report a power state are read as usual. A disk that doesn't respond at all shows up without SMART data, not as asleep. Turn this off only if your disks never spin down.
+**`SMART_STANDBY_PROTECT`**: discovers devices with `smartctl --scan` and checks each disk's power state before reading it. The protected scan never calls `--scan-open`, whose device probing can wake disks. A disk in standby is skipped and keeps its last data, marked with `"standby": true`. A disk that doesn't respond at all shows up without SMART data, not as asleep. Turn this off only if your disks never spin down; that setting allows `--scan-open` again. Some controllers may require explicit device probing to discover all disks, so verify the inventory on your hardware.
 
 **`SMART_FORCE_READ_HOURS`**: a disk that stays asleep is never SMART-checked, so a disk that fails while spun down isn't noticed until something wakes it (normal I/O, a ZFS scrub, or this setting). `24` gives each sleeping disk one full read per day, counted from its last successful read, or from Sidecar startup if it hasn't been read yet. Only applies when `SMART_STANDBY_PROTECT` is on, and only when a scan runs.
 
-**`SMART_SCAN_WORKERS`**: `1` reads disks one at a time. More workers make a scan faster on boxes with lots of disks, until the controller becomes the bottleneck. On boxes with spin-down, it also means more disks get woken at once when a scan does read them. 2-8 is a sane range. To pick a value, time a scan at a few settings and stop where it stops getting faster:
-
-```bash
-time (smartctl --scan-open | awk '{print $1, $3}' | xargs -P4 -n2 sh -c 'smartctl -a -d "$1" -j "$0" > /dev/null')
-```
-
-Change `-P4` to the number of workers you want to test.
+**`SMART_SCAN_WORKERS`**: `1` reads disks one at a time. More workers make a scan faster on boxes with lots of disks, until the controller becomes the bottleneck. On boxes with spin-down, more workers can also wake more disks at once when a scan does read them. Start with the default of `2` and compare the scan duration only on hardware where a full SMART read is acceptable.
 
 Each disk in the scan also includes `standby`, `last_read` (Unix time of its last real read) and `data_age_seconds`.
 
