@@ -218,8 +218,23 @@ STANDBY = object()
 
 
 def _standby_args():
-    # no ",5" like /smart-disk uses: disks that can't report a power state still get read
+    # no ",5": disks that can't report a power state still get read
     return ["-n", "standby,3"] if SMART_STANDBY_PROTECT else []
+
+
+def _run_smart_disk(command, protect):
+    """Run one /smart-disk smartctl command, tolerating a bridge with no CHECK POWER MODE.
+
+    smartctl exits 5 when the disk cannot report a power state. That is not a reason
+    to skip the read: the same disk reads fine without the standby guard, which is
+    what /smart already does. Retry once without the "-n" pair.
+    """
+    result = subprocess.run(command, capture_output=True, text=True, timeout=7)
+    if protect and result.returncode == 5 and "-n" in command:
+        index = command.index("-n")
+        retry = command[:index] + command[index + 2:]
+        result = subprocess.run(retry, capture_output=True, text=True, timeout=7)
+    return result
 
 
 def _smart_devices():
@@ -516,11 +531,13 @@ class Handler(BaseHTTPRequestHandler):
                 pass
             command = ["smartctl"]
             if protect == ["1"]:
-                command.extend(("-n", "standby,3,5"))
+                # "standby,3" only: a bridge that cannot report a power state must not
+                # turn the read into "unsupported" (CHECK POWER MODE not implemented).
+                command.extend(_standby_args())
             if use_sat:
                 command.extend(("-d", "sat"))
             command.extend(("-a", "-j", path))
-            result = subprocess.run(command, capture_output=True, text=True, timeout=7)
+            result = _run_smart_disk(command, protect == ["1"])
             if protect == ["1"] and result.returncode in (3, 5):
                 status = "standby" if result.returncode == 3 else "unsupported"
                 self._send_json_response(json.dumps({"status": status}))
@@ -540,7 +557,7 @@ class Handler(BaseHTTPRequestHandler):
                 isinstance(raw, dict) and isinstance(raw.get("smart_status"), dict)
             ):
                 sat_command = command[:-3] + ["-d", "sat"] + command[-3:]
-                result = subprocess.run(sat_command, capture_output=True, text=True, timeout=7)
+                result = _run_smart_disk(sat_command, protect == ["1"])
                 if protect == ["1"] and result.returncode in (3, 5):
                     status = "standby" if result.returncode == 3 else "unsupported"
                     self._send_json_response(json.dumps({"status": status}))
