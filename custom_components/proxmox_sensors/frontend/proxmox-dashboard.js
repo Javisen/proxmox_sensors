@@ -64,7 +64,7 @@ function watchTheme(hass) {
       || target === document.body || target.localName?.startsWith("home-assistant"))) syncTheme();
   });
   themeObserver.observe(document.documentElement, {
-    attributes: true, attributeFilter: ["style", "class"], subtree: true,
+    attributes: true, attributeFilter: ["style", "class"], childList: true, subtree: true,
   });
 }
 
@@ -1199,3 +1199,4 @@ if (!window.customStrategies.some(item => item.type === TYPE && item.strategyTyp
     description: "Generated PDM, PVE, PBS and Cluster dashboards from your configured Proxmox resources.",
     documentationURL: "https://github.com/Javisen/proxmox_sensors"});
 }
+watchTheme();
