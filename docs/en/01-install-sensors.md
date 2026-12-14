@@ -111,6 +111,38 @@ SMART_STANDBY_PROTECT=off
 SMART_SCAN_WORKERS=4
 ```
 
+### Drive bay numbers
+
+Disks on a SAS HBA (or a RAID card in IT mode) and disks in an SES enclosure get **Bay**, **Bay Source** and **Enclosure** attributes. There's nothing to turn on, and it doesn't wake sleeping disks. Onboard SATA, NVMe, USB and RAID volumes don't report a bay, so they don't get these.
+
+**Check the numbers against the front of the server before pulling a drive.** `Bay Source` tells you if they're likely to match:
+
+| Bay Source | Where the number comes from | Matches the front panel? |
+|---|---|---|
+| `enclosure` | The drive enclosure (SES) | Usually. Some count from 0 where the label starts at 1. |
+| `backplane` | The SAS controller, through an expander backplane | Usually, same as above. |
+| `controller` | The SAS controller, with the disks cabled straight to it | Maybe not. It depends on which controller port each cable is plugged into. |
+| `custom` | Your `BAY_MAP` setting | As you set it. |
+
+To check, compare the serial number on a few drive labels with the **SMART Serial** attribute (on SAS disks **Serial** can be the WWN instead). Or make a drive blink: `ledctl locate=/dev/sdX` (from the `ledmon` package) if your backplane has locate lights, otherwise read from the disk and watch its activity light:
+
+```bash
+dd if=/dev/sdX of=/dev/null bs=1M count=5000
+```
+
+If the numbers are wrong, add a `BAY_MAP` line to `/etc/proxmox-sensors/sidecar.conf` with `reported:actual` pairs, then restart the Sidecar with `systemctl restart pve-sensors.service`. Bays you don't list keep their reported number. The map follows the bay and not the disk, so replacing a drive doesn't change it. You only need to redo it if you change the controller or the cables.
+
+```ini
+# 6-bay Dell R710 with an LSI SAS2008 controller
+BAY_MAP=4:0,5:1,6:2,7:3,0:4,1:5
+```
+
+The right side can also be text, like `0:rear-1`. With more than one controller or enclosure the same number can show up twice. Put the **Enclosure** value in front to map only that one:
+
+```ini
+BAY_MAP=0x5000000000000001/0:shelf-1,0x5000000000000002/0:shelf-2
+```
+
 ## 5. Check the Sidecar
 
 Check the status of the Sidecar service:

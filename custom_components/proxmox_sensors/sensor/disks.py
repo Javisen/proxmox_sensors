@@ -142,15 +142,23 @@ class ProxmoxDiskSensor(ProxmoxBaseSensor):
 
         # Search for SMART data
         disk_smart = self._find_smart_data_by_serial()
+        location = disk_smart or {}
         if self._physical_identifier:
             snapshot = self.coordinator.data.get("physical_smart", {}).get(
                 self._physical_identifier, {}
             )
+            location = snapshot.get("location") or {}
             if not self._smart_monitoring_enabled():
                 snapshot = {"status": "disabled"}
             attributes["SMART Poll Status"] = snapshot.get("status", "pending")
             attributes["SMART Last Read"] = snapshot.get("last_read")
             attributes["SMART Data Age (s)"] = snapshot.get("age_seconds")
+
+        if location.get("bay") is not None:
+            attributes["Bay"] = location["bay"]
+            attributes["Bay Source"] = location.get("bay_source")
+            if location.get("enclosure"):
+                attributes["Enclosure"] = location["enclosure"]
 
         if disk_smart:
             # Basic information
