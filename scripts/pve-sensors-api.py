@@ -248,6 +248,15 @@ def _standby_args():
     return ["-n", "standby,3"] if SMART_STANDBY_PROTECT else []
 
 
+def _sysfs_vendor(device_path, sys_block="/sys/block"):
+    """SCSI vendor the kernel reports for a block device (e.g. 'ATA'), or None."""
+    try:
+        vendor_file = Path(sys_block) / os.path.basename(device_path) / "device" / "vendor"
+        return vendor_file.read_text(encoding="ascii").strip()
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
 def _smart_devices():
     """(path, type) for every disk smartctl finds."""
     result = subprocess.run(
@@ -265,7 +274,15 @@ def _smart_devices():
             continue
         if len(parts) < 3 or parts[1] != "-d" or not parts[0].startswith("/dev/"):
             raise ValueError("Invalid SMART device listing")
-        devices.append((parts[0], parts[2]))
+        device_type = parts[2]
+        # --scan doesn't probe, so SATA disks come back as "scsi"; forcing that type hides their ATA data
+        if (
+            SMART_STANDBY_PROTECT
+            and device_type == "scsi"
+            and _sysfs_vendor(parts[0]) == "ATA"
+        ):
+            device_type = "sat"
+        devices.append((parts[0], device_type))
     return devices
 
 
