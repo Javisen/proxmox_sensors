@@ -3,8 +3,10 @@ name: Deploy website to GitHub Pages
 on:
   push:
     branches: [main]
+  release:
+    types: [published]
   schedule:
-    - cron: "17 4 * * *"
+    - cron: "17 */6 * * *"
   workflow_dispatch:
 
 permissions:
@@ -22,6 +24,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v6
+        with:
+          ref: main
 
       - name: Install, build, and upload website
         uses: withastro/action@v6

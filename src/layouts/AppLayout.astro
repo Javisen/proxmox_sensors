@@ -143,6 +143,7 @@ const localizedDescription = translate(language, description);
             [/^(\d+) sections$/, "$1 secciones"],
             [/^(\d+) planned areas$/, "$1 áreas planificadas"],
             [/^(\d[\d.,]*) stars$/, "$1 estrellas"],
+            [/^V(.+) roadmap$/, "Hoja de ruta de V$1"],
           ];
           const translated = translations[trimmed]
             ?? patterns.reduce((result, [pattern, replacement]) => (

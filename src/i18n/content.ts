@@ -51,7 +51,6 @@ export const spanishPageTranslations: Record<string, string> = {
   "Direct project navigation": "Navegación directa del proyecto",
   "Setup options": "Opciones de instalación",
   "Guides and reference": "Guías y referencia",
-  "V5.2.0 roadmap": "Hoja de ruta de V5.2.0",
   "Proxmox VE section": "Sección Proxmox VE",
   "Backup Server section": "Sección Backup Server",
   "Cluster section": "Sección Clúster",

@@ -1,5 +1,7 @@
 import type { NavigationIcon } from "./navigation";
 import { projectSnapshot, type ProjectContributorData } from "./projectSnapshot";
+import developmentSource from "../../website/development.json";
+import { normalizeDevelopmentDocument } from "../../scripts/project-development.mjs";
 
 export type DashboardTone = "neutral" | "success" | "warning" | "pending";
 
@@ -32,6 +34,7 @@ const releaseParts = new Intl.DateTimeFormat("en-US", {
 const releasePart = (type: Intl.DateTimeFormatPartTypes) =>
   releaseParts.find((part) => part.type === type)?.value ?? "";
 const releaseDate = `${releasePart("day")} ${releasePart("month")} ${releasePart("year")}`;
+const developmentVersion = normalizeDevelopmentDocument(developmentSource).version;
 
 const snapshotPresentation = {
   fresh: { label: "Public project data", detail: "Current snapshot", tone: "success" as const },
@@ -121,7 +124,7 @@ export const homeDashboard = {
   quickLinks: [
     { label: "Installation", description: "Setup options", href: "/installation/", icon: "install" },
     { label: "Documentation", description: "Guides and reference", href: "/docs/", icon: "docs" },
-    { label: "Development", description: "V5.2.0 roadmap", href: "/development/", icon: "development" },
+    { label: "Development", description: `V${developmentVersion} roadmap`, href: "/development/", icon: "development" },
     { label: "PVE", description: "Proxmox VE section", href: "/pve/", icon: "server" },
     { label: "PBS", description: "Backup Server section", href: "/pbs/", icon: "backup" },
     { label: "Cluster", description: "Cluster section", href: "/cluster/", icon: "cluster" },

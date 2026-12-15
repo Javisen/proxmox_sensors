@@ -67,7 +67,7 @@ function buildFetch() {
       const headers = url.startsWith("https://api.github.com/") && githubToken
         ? { ...options.headers, Authorization: `Bearer ${githubToken}` }
         : options.headers;
-      return await fetch(url, { ...options, headers, signal: controller.signal });
+      return await fetch(url, { ...options, headers, signal: controller.signal, cache: "no-store" });
     } finally {
       clearTimeout(timeout);
     }
