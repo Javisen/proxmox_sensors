@@ -149,6 +149,8 @@ class ProxmoxDiskSensor(ProxmoxBaseSensor):
             if not self._smart_monitoring_enabled():
                 snapshot = {"status": "disabled"}
             attributes["SMART Poll Status"] = snapshot.get("status", "pending")
+            if snapshot.get("status") == "unsupported":
+                attributes["SMART Standby Protection"] = "unsupported"
             attributes["SMART Last Read"] = snapshot.get("last_read")
             attributes["SMART Data Age (s)"] = snapshot.get("age_seconds")
 
@@ -164,7 +166,7 @@ class ProxmoxDiskSensor(ProxmoxBaseSensor):
                 attributes["Firmware"] = disk_smart.get("firmware")
 
             # Health status
-            if "smart_passed" in disk_smart:
+            if disk_smart.get("smart_passed") is not None:
                 attributes["Health Status"] = (
                     "OK" if disk_smart.get("smart_passed") else "FAILED"
                 )
@@ -187,6 +189,7 @@ class ProxmoxDiskSensor(ProxmoxBaseSensor):
                 if years > 3:
                     attributes["Age"] = f"{years:.1f} years"
                 attributes["Power On Hours"] = f"{hours:,}"
+            attributes["Power Cycles"] = disk_smart.get("power_cycles")
 
             # SMART Capability
             if disk_smart.get("capacity_gb") is not None:
@@ -318,15 +321,15 @@ class ProxmoxDiskSensor(ProxmoxBaseSensor):
             if disk_smart.get("critical_warning") is not None:
                 attributes["Critical Warning"] = disk_smart.get("critical_warning")
 
-            # Health Score
-            health_score = self._calculate_health_score(disk_smart)
-            attributes["Health Score"] = f"{health_score}/100"
+            if any(disk_smart.get(key) is not None for key in (
+                "smart_passed", "reallocated_sectors", "pending_sectors",
+                "uncorrectable_errors", "media_errors", "temperature_c",
+            )):
+                health_score = self._calculate_health_score(disk_smart)
+                attributes["Health Score"] = f"{health_score}/100"
+                attributes["Disk Health"] = self._determine_health_status(disk_smart)
 
-            # General condition
-            health_status = self._determine_health_status(disk_smart)
-            attributes["Disk Health"] = health_status
-
-        return attributes
+        return {key: value for key, value in attributes.items() if value is not None}
 
     def _calculate_health_score(self, disk_smart):
         """Calculate health score 0-100 based on SMART."""
@@ -471,4 +474,4 @@ class ProxmoxDiskSmartSensor(ProxmoxDiskSensor):
             attributes["RAW"] = data.get("seek_error_rate_raw")
             attributes["WORST"] = data.get("seek_error_rate_worst")
             attributes["THRESH"] = data.get("seek_error_rate_threshold")
-        return attributes
+        return {key: value for key, value in attributes.items() if value is not None}

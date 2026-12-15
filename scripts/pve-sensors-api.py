@@ -18,7 +18,7 @@ import sys
 from urllib.parse import parse_qs, urlsplit
 
 CONFIG_PATH = "/etc/proxmox-sensors/sidecar.conf"
-SIDECAR_VERSION = "1.1.0"
+SIDECAR_VERSION = "1.1.1"
 SIDECAR_CAPABILITIES = ("smart-disk", "smart-extended")
 
 # defaults for the optional SMART_* settings in sidecar.conf, see load_smart_settings()
@@ -265,7 +265,16 @@ def _smart_devices():
             continue
         if len(parts) < 3 or parts[1] != "-d" or not parts[0].startswith("/dev/"):
             raise ValueError("Invalid SMART device listing")
-        devices.append((parts[0], parts[2]))
+        device_type = parts[2]
+        if device_type == "scsi" and Path(parts[0]).parent == Path("/dev"):
+            try:
+                vendor_path = Path("/sys/class/block") / Path(parts[0]).name / "device/vendor"
+                vendor = vendor_path.read_text(encoding="ascii")
+                if vendor.strip() == "ATA":
+                    device_type = "sat"
+            except (OSError, UnicodeError):
+                pass
+        devices.append((parts[0], device_type))
     return devices
 
 
@@ -565,6 +574,12 @@ class Handler(BaseHTTPRequestHandler):
                         break
             except (OSError, RuntimeError):
                 pass
+            if not use_sat and Path(path).parent == Path("/dev"):
+                try:
+                    vendor = (Path("/sys/class/block") / Path(path).name / "device/vendor").read_text(encoding="ascii")
+                    use_sat = vendor.strip() == "ATA"
+                except (OSError, UnicodeError):
+                    pass
             command = ["smartctl"]
             if protect == ["1"]:
                 command.extend(("-n", "standby,3,5"))
@@ -1116,6 +1131,8 @@ class Handler(BaseHTTPRequestHandler):
                 if attr_id:
                     if attr_id == 5:
                         parsed["reallocated_sectors"] = raw_value
+                    elif attr_id == 12:
+                        parsed["power_cycles"] = raw_value
                     elif attr_id == 197:
                         parsed["pending_sectors"] = raw_value
                     elif attr_id == 198:
