@@ -723,6 +723,7 @@ function diskDetailCard(group, resource, ref) {
   const id = JSON.stringify(ref.entity_id);
   const attr = key => `state_attr(${id}, ${JSON.stringify(key)})`;
   const present = value => `(${value} is not none and (${value} | string | trim | lower) not in ['', 'n/a', 'unknown', 'unavailable', 'none'])`;
+  const fieldAvailable = (value, rule) => rule === 'number' ? `is_number(${value})` : present(value);
   const preferred = (first, second) => `(${attr(first)} if ${present(attr(first))} else ${attr(second)})`;
   const capacity = `(${attr('Capacity')} if ${present(attr('Capacity'))} else (states(${id}) ~ ' ' ~ ${attr('unit_of_measurement')} if is_number(states(${id})) and states(${id}) | float > 0 and ${present(attr('unit_of_measurement'))} else none))`;
   const groups = [
@@ -741,7 +742,8 @@ function diskDetailCard(group, resource, ref) {
     ]],
     ['Activity and lifetime', [
       ['Data Read (TB)', attr('Data Read (TB)')], ['Data Written (TB)', attr('Data Written (TB)')],
-      ['Power On Hours', attr('Power On Hours')], ['Controller Busy Time (min)', attr('Controller Busy Time (min)')],
+      ['Power On Hours', attr('Power On Hours')], ['Power Cycles', attr('Power Cycles'), 'number'],
+      ['Controller Busy Time (min)', attr('Controller Busy Time (min)')],
       ['Age', attr('Age')],
     ]],
     ['Other SMART data', [
@@ -755,8 +757,8 @@ function diskDetailCard(group, resource, ref) {
     ]],
   ];
   const content = groups.map(([title, fields]) => {
-    const rows = fields.map(([label, value]) => `{% set disk_value = ${value} %}{% if ${present('disk_value')} %}<article>${icon('mdi:chevron-right')}<span>${label}</span><span>{{ disk_value | e }}</span></article>{% endif %}`).join('');
-    return `{% if ${fields.map(([, value]) => present(value)).join(' or ')} %}<h3>${title}</h3><nav>${rows}</nav>{% endif %}`;
+    const rows = fields.map(([label, value, rule]) => `{% set disk_value = ${value} %}{% if ${fieldAvailable('disk_value', rule)} %}<article>${icon('mdi:chevron-right')}<span>${label}</span><span>{{ disk_value | e }}</span></article>{% endif %}`).join('');
+    return `{% if ${fields.map(([, value, rule]) => fieldAvailable(value, rule)).join(' or ')} %}<h3>${title}</h3><nav>${rows}</nav>{% endif %}`;
   }).join('');
   const name = diskDisplayName(resource, true);
   return pveMarkdown('SMART', `<p><strong>${text(name)}</strong> · Node ${text(group.node || group.entry_id)}</p>${content}`,

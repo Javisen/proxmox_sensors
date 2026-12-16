@@ -107,6 +107,7 @@ from ..logic.physical_registry import (
 )
 from ..logic.physical_disk_metrics import (
     owned_percentage_row, percentage_used_available, percentage_used_obsolete,
+    smart_metric_available,
 )
 
 # Storage
@@ -1013,6 +1014,7 @@ async def async_setup_entry(
 
     entities = []
     physical_disk_ids = {}
+    physical_smart_candidates = []
     protected_physical_devices = set()
     node_device = None
     storage_entity_groups = {}
@@ -1263,10 +1265,15 @@ async def async_setup_entry(
                     elif kind == "ssd":
                         metrics += ["reallocated_sectors"]
                     for metric in metrics:
-                        entities.append(ProxmoxDiskSmartSensor(
-                            coordinator, d_id, node, d_info.get("model") or d_id,
-                            physical_id, metric,
-                        ))
+                        if metric == "smart_poll_status":
+                            entities.append(ProxmoxDiskSmartSensor(
+                                coordinator, d_id, node, d_info.get("model") or d_id,
+                                physical_id, metric,
+                            ))
+                        else:
+                            physical_smart_candidates.append((
+                                d_id, physical_id, d_info.get("model") or d_id, metric,
+                            ))
 
         # Storage pools
         storage_map = c_data.get("storage", {})
@@ -1613,6 +1620,31 @@ async def async_setup_entry(
         async_add_entities(entities)
 
     if server_type == "PVE" and enable_physical_disks:
+        added_smart_metrics = set()
+
+        @callback
+        def sync_physical_smart_metrics():
+            current = coordinator.data or {}
+            snapshots = current.get("physical_smart", {})
+            current_ids = set(current.get("physical_disk_ids", {}).values())
+            for path, identifier, label, metric in physical_smart_candidates:
+                key = (identifier, metric)
+                if key in added_smart_metrics or identifier not in current_ids:
+                    continue
+                if not smart_metric_available(metric, snapshots.get(identifier)):
+                    continue
+                uid = f"{identifier}_{metric}"
+                row_id = ent_reg.async_get_entity_id("sensor", DOMAIN, uid)
+                if row_id and ent_reg.async_get(row_id).config_entry_id != entry.entry_id:
+                    continue
+                added_smart_metrics.add(key)
+                async_add_entities([ProxmoxDiskSmartSensor(
+                    coordinator, path, node, label, identifier, metric,
+                )])
+
+        sync_physical_smart_metrics()
+        entry.async_on_unload(coordinator.async_add_listener(sync_physical_smart_metrics))
+
         added_percentage = set()
 
         @callback

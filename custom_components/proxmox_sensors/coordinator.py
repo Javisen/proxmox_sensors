@@ -22,7 +22,9 @@ from .logic.guest_selection import (
 )
 from .logic.pdm import build_pdm_remotes, merge_pdm_sections, merge_pdm_updates
 from .logic.smart_cache import SmartCache
-from .logic.sidecar_status import apply_endpoint_enablement, overall_sidecar_status
+from .logic.sidecar_status import (
+    apply_endpoint_enablement, apply_smart_disk_batch_health, overall_sidecar_status,
+)
 from .logic.sidecar_compat import sync_sidecar_repair
 from .logic.disk_smart import DiskSmartSchedule, preferences as disk_smart_preferences
 from .logic.physical_disks import (
@@ -1101,17 +1103,7 @@ async def create_proxmox_coordinator(hass, entry, client):
                                     datetime.now(timezone.utc).timestamp(),
                                     generation, True,
                                 )
-                            if smart_batch_statuses:
-                                status = "error" if "error" in smart_batch_statuses else "unsupported"
-                                _sidecar_health["smart"]["status"] = status
-                                _sidecar_health["smart"]["consecutive_failures"] += 1
-                                _sidecar_health["smart"]["error_type"] = (
-                                    "SMARTReadError" if status == "error" else "SMARTUnsupported"
-                                )
-                                _sidecar_health["smart"]["last_error"] = (
-                                    "One or more SMART disk reads failed" if status == "error"
-                                    else "SMART standby protection is unsupported"
-                                )
+                            apply_smart_disk_batch_health(_sidecar_health, smart_batch_statuses)
                         wall_now = datetime.now(timezone.utc).timestamp()
                         for identifier in identities.values():
                             settings = disk_smart_preferences(

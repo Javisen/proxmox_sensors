@@ -1,15 +1,30 @@
 {
   "notices": [
     {
-      "id": "release-v5.2.5",
+      "id": "release-v5.2.7",
       "active": true,
       "level": "info",
-      "title": "V5.2.5 Hotfix Release Now Available",
-      "message": "Proxmox Extended Sensors V5.2.5 is now available through HACS. This hotfix resolves a Home Assistant thread-safety issue affecting periodic sidecar version checks. No sidecar update is required if you are already running Sidecar V1.0.0.",
+      "title": "V5.2.7 Release Now Available",
+      "message": "Proxmox Extended Sensors V5.2.7 improves SMART hardware compatibility, shows Power Cycles for supported disks, and avoids unavailable SMART entities for unsupported attributes. It also distinguishes a USB adapter's standby-protection limitation from a Sidecar service failure.",
       "es": {
-        "title": "V5.2.5 Hotfix ya disponible",
-        "message": "Proxmox Extended Sensors V5.2.5 ya está disponible a través de HACS. Esta versión corrige un problema de seguridad entre hilos de Home Assistant que afectaba a la comprobación periódica de versiones del sidecar. No es necesario actualizar el sidecar si ya tienes instalada la versión V1.0.0."
-      }
+        "title": "V5.2.7 ya disponible",
+        "message": "Proxmox Extended Sensors V5.2.7 mejora la compatibilidad SMART del hardware, muestra los ciclos de encendido de los discos compatibles y evita entidades SMART desconocidas para atributos no soportados. También distingue las limitaciones de protección del reposo en adaptadores USB de un fallo del servicio Sidecar."
+      },
+      "link": "https://github.com/Javisen/proxmox_sensors/releases/tag/5.2.7",
+      "linkLabel": "GitHub"
+    },
+    {
+      "id": "sidecar-v1.1.1",
+      "active": true,
+      "level": "warning",
+      "title": "Sidecar V1.1.1 Update Required",
+      "message": "V5.2.7 includes Sidecar V1.1.1. Update the Sidecar on every Proxmox VE node to receive the SMART compatibility and standby-protection fixes. The installer preserves your existing allowed IP configuration.",
+      "es": {
+        "title": "Es necesario actualizar el Sidecar a V1.1.1",
+        "message": "V5.2.7 incluye Sidecar V1.1.1. Actualiza el Sidecar en cada nodo Proxmox VE para recibir las correcciones de compatibilidad SMART y protección del reposo. El instalador conserva la configuración existente de IP permitidas."
+      },
+      "link": "https://github.com/Javisen/proxmox_sensors/releases/tag/5.2.7",
+      "linkLabel": "GitHub"
     },
     {
       "id": "proxmox-windows",

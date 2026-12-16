@@ -1,29 +1,77 @@
 {
-  "version": "5.2.6",
+  "version": "5.3.0",
   "release_status": "development",
   "items": [
     {
-      "id": "sidecar-smart-performance",
+      "id": "pdm-expansion",
       "active": true,
-      "status": "completed",
+      "status": "development",
       "progress": null,
-      "title": "Sidecar SMART Performance Improvements (#89)",
-      "message": "Improved SMART monitoring performance through parallel disk scanning, configurable caching and better control of concurrent requests. Includes HDD standby protection and optional advanced settings for systems with large disk arrays. Special thanks to @melophat for this contribution.",
+      "title": "Proxmox Datacenter Manager Expansion",
+      "message": "A major expansion of the Proxmox Datacenter Manager module is underway, focusing on centralized infrastructure monitoring, advanced diagnostics and operational health. Development will take advantage of the capabilities available in PDM 1.2.1.",
       "es": {
-        "title": "Mejoras de rendimiento SMART del Sidecar (#89)",
-        "message": "Mejorado el rendimiento de la monitorización SMART mediante escaneos paralelos de discos, caché configurable y un mejor control de las peticiones simultáneas. Incluye protección del reposo de los HDD y parámetros avanzados opcionales para sistemas con grandes conjuntos de discos. Especial agradecimiento a @melophat por su contribución."
+        "title": "Ampliación de Proxmox Datacenter Manager",
+        "message": "En desarrollo una importante ampliación del módulo Proxmox Datacenter Manager, centrada en la monitorización centralizada de la infraestructura, el diagnóstico avanzado y la salud operativa. El desarrollo aprovechará las capacidades disponibles en PDM 1.2.1."
       }
     },
     {
-      "id": "pbs-local-timezone",
+      "id": "pdm-remote-availability",
       "active": true,
-      "status": "testing",
+      "status": "development",
       "progress": null,
-      "title": "PBS Local Time Zone Correction (#91)",
-      "message": "Updated PBS task timestamps to use the local time zone configured in Home Assistant instead of UTC, improving the accuracy and readability of backup and maintenance information. Thanks to @tommygun333 for this contribution.",
+      "title": "PDM Remote Availability Improvements (#118)",
+      "message": "Improving the handling of unreachable remotes to ensure that monitoring remains available for the rest of the datacenter when an individual remote becomes inaccessible.",
       "es": {
-        "title": "Corrección de la zona horaria local en PBS (#91)",
-        "message": "Actualizadas las fechas y horas de las tareas de PBS para utilizar la zona horaria local configurada en Home Assistant en lugar de UTC, mejorando la presentación de la información de backup y mantenimiento. Gracias a @tommygun333 por su contribución."
+        "title": "Mejoras de disponibilidad de remotos PDM (#118)",
+        "message": "Mejorando la gestión de remotos inaccesibles para garantizar que la monitorización del resto del datacenter permanezca disponible cuando un remoto individual pierde la conexión."
+      }
+    },
+    {
+      "id": "pdm-remote-diagnostics",
+      "active": true,
+      "status": "planned",
+      "progress": null,
+      "title": "PDM Advanced Remote Diagnostics",
+      "message": "Enhanced remote health monitoring is planned, including connection status, degraded services, communication errors and data freshness indicators.",
+      "es": {
+        "title": "Diagnóstico avanzado de remotos PDM",
+        "message": "Prevista una ampliación de la monitorización del estado de los remotos, incluyendo estado de conexión, servicios degradados, errores de comunicación e indicadores de actualización de los datos."
+      }
+    },
+    {
+      "id": "pdm-task-monitoring",
+      "active": true,
+      "status": "planned",
+      "progress": null,
+      "title": "PDM Global Task Monitoring",
+      "message": "Planned centralized monitoring of active and completed tasks across managed PVE and PBS remotes, including successful operations, warnings and failures.",
+      "es": {
+        "title": "Monitorización global de tareas PDM",
+        "message": "Prevista la monitorización centralizada de tareas activas y completadas en los remotos PVE y PBS gestionados, incluyendo operaciones satisfactorias, advertencias y errores."
+      }
+    },
+    {
+      "id": "pdm-infrastructure-health",
+      "active": true,
+      "status": "planned",
+      "progress": null,
+      "title": "PDM Infrastructure Health Monitoring",
+      "message": "Exploring additional infrastructure health indicators, including nodes requiring attention, PBS datastore health, maintenance status and storage capacity alerts.",
+      "es": {
+        "title": "Monitorización de la salud de la infraestructura PDM",
+        "message": "En estudio nuevos indicadores de salud de la infraestructura, incluyendo nodos que requieren atención, estado de los datastores PBS, mantenimiento y alertas de capacidad de almacenamiento."
+      }
+    },
+    {
+      "id": "pdm-dashboard-redesign",
+      "active": true,
+      "status": "planned",
+      "progress": null,
+      "title": "Expanded and Redesigned PDM Dashboard",
+      "message": "A major visual and functional evolution of the PDM dashboard is planned. The new design will provide clearer infrastructure overviews, enhanced resource visualizations, intuitive health indicators, centralized alerts and improved responsive layouts, while preserving the visual identity of Proxmox Extended Sensors.",
+      "es": {
+        "title": "Ampliación y rediseño del dashboard PDM",
+        "message": "Prevista una importante evolución visual y funcional del dashboard PDM. El nuevo diseño ofrecerá una visión más clara de la infraestructura, mejores representaciones gráficas de los recursos, indicadores de salud intuitivos, alertas centralizadas y un diseño adaptable mejorado, manteniendo la identidad visual de Proxmox Extended Sensors."
       }
     },
     {
@@ -32,10 +80,10 @@
       "status": "development",
       "progress": null,
       "title": "Proxmox Extended Sensors for Windows",
-      "message": "Development has started on a native Windows application for Proxmox administration and monitoring. Built with C# and WinUI 3, PES Windows aims to provide an intuitive and independent management experience for administrators and homelab enthusiasts.",
+      "message": "Development continues on a native Windows application for Proxmox administration and monitoring. Built with C# and WinUI 3, PES Windows aims to provide an intuitive and independent management experience for administrators and homelab enthusiasts.",
       "es": {
         "title": "Proxmox Extended Sensors para Windows",
-        "message": "Iniciado el desarrollo de una aplicación nativa para Windows destinada a la administración y supervisión de Proxmox. Desarrollada con C# y WinUI 3, PES Windows tiene como objetivo ofrecer una experiencia de gestión intuitiva e independiente para administradores y entusiastas de los homelabs."
+        "message": "Continúa el desarrollo de una aplicación nativa para Windows destinada a la administración y supervisión de Proxmox. Desarrollada con C# y WinUI 3, PES Windows tiene como objetivo ofrecer una experiencia de gestión intuitiva e independiente para administradores y entusiastas de los homelabs."
       }
     },
     {
@@ -55,23 +103,23 @@
       "active": true,
       "status": "development",
       "progress": null,
-      "title": "PES Windows – Node Monitoring Dashboard",
-      "message": "Development of the native node monitoring dashboard is underway, providing access to Proxmox VE node information, resource usage and system status through a modern Windows interface.",
+      "title": "PES Windows – Infrastructure and Node Monitoring",
+      "message": "Development of the native infrastructure dashboard continues, providing cluster and node monitoring, resource utilization, hardware information, temperatures, storage health and system service status.",
       "es": {
-        "title": "PES Windows – Panel de monitorización de nodos",
-        "message": "En desarrollo el panel nativo de monitorización de nodos, que proporciona acceso a la información de los nodos Proxmox VE, el consumo de recursos y el estado del sistema mediante una interfaz moderna de Windows."
+        "title": "PES Windows – Monitorización de infraestructura y nodos",
+        "message": "Continúa el desarrollo del panel nativo de infraestructura, proporcionando monitorización de clústeres y nodos, consumo de recursos, información de hardware, temperaturas, salud del almacenamiento y estado de los servicios del sistema."
       }
     },
     {
       "id": "pes-windows-guest-management",
       "active": true,
-      "status": "planned",
+      "status": "development",
       "progress": null,
       "title": "PES Windows – Virtual Machine and Container Management",
-      "message": "Upcoming development will focus on dedicated virtual machine and LXC container views, management controls and step-by-step creation wizards designed to simplify everyday Proxmox administration.",
+      "message": "Development of dedicated virtual machine and LXC container views is underway, including resource monitoring, operational controls and detailed guest information. Step-by-step creation wizards are planned for future development.",
       "es": {
         "title": "PES Windows – Gestión de máquinas virtuales y contenedores",
-        "message": "Las próximas fases de desarrollo se centrarán en vistas específicas para máquinas virtuales y contenedores LXC, controles de administración y asistentes de creación paso a paso diseñados para simplificar la administración diaria de Proxmox."
+        "message": "En desarrollo las vistas específicas para máquinas virtuales y contenedores LXC, incluyendo monitorización de recursos, controles de administración e información detallada de los invitados. Los asistentes de creación paso a paso están previstos para futuras fases de desarrollo."
       }
     }
   ]
