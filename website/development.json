@@ -5,7 +5,7 @@
     {
       "id": "pdm-expansion",
       "active": true,
-      "status": "development",
+      "status": "testing",
       "progress": null,
       "title": "Proxmox Datacenter Manager Expansion",
       "message": "A major expansion of the Proxmox Datacenter Manager module is underway, focusing on centralized infrastructure monitoring, advanced diagnostics and operational health. Development will take advantage of the capabilities available in PDM 1.2.1.",
@@ -17,7 +17,7 @@
     {
       "id": "pdm-remote-availability",
       "active": true,
-      "status": "development",
+      "status": "testing",
       "progress": null,
       "title": "PDM Remote Availability Improvements (#118)",
       "message": "Improving the handling of unreachable remotes to ensure that monitoring remains available for the rest of the datacenter when an individual remote becomes inaccessible.",
@@ -41,7 +41,7 @@
     {
       "id": "pdm-task-monitoring",
       "active": true,
-      "status": "planned",
+      "status": "testing",
       "progress": null,
       "title": "PDM Global Task Monitoring",
       "message": "Planned centralized monitoring of active and completed tasks across managed PVE and PBS remotes, including successful operations, warnings and failures.",
@@ -53,7 +53,7 @@
     {
       "id": "pdm-infrastructure-health",
       "active": true,
-      "status": "planned",
+      "status": "testing",
       "progress": null,
       "title": "PDM Infrastructure Health Monitoring",
       "message": "Exploring additional infrastructure health indicators, including nodes requiring attention, PBS datastore health, maintenance status and storage capacity alerts.",
@@ -65,7 +65,7 @@
     {
       "id": "pdm-dashboard-redesign",
       "active": true,
-      "status": "planned",
+      "status": "completed",
       "progress": null,
       "title": "Expanded and Redesigned PDM Dashboard",
       "message": "A major visual and functional evolution of the PDM dashboard is planned. The new design will provide clearer infrastructure overviews, enhanced resource visualizations, intuitive health indicators, centralized alerts and improved responsive layouts, while preserving the visual identity of Proxmox Extended Sensors.",
@@ -77,7 +77,7 @@
     {
       "id": "pes-windows-development",
       "active": true,
-      "status": "development",
+      "status": "testing",
       "progress": null,
       "title": "Proxmox Extended Sensors for Windows",
       "message": "Development continues on a native Windows application for Proxmox administration and monitoring. Built with C# and WinUI 3, PES Windows aims to provide an intuitive and independent management experience for administrators and homelab enthusiasts.",
@@ -101,7 +101,7 @@
     {
       "id": "pes-windows-node-dashboard",
       "active": true,
-      "status": "development",
+      "status": "completed",
       "progress": null,
       "title": "PES Windows – Infrastructure and Node Monitoring",
       "message": "Development of the native infrastructure dashboard continues, providing cluster and node monitoring, resource utilization, hardware information, temperatures, storage health and system service status.",
@@ -113,7 +113,7 @@
     {
       "id": "pes-windows-guest-management",
       "active": true,
-      "status": "development",
+      "status": "testing",
       "progress": null,
       "title": "PES Windows – Virtual Machine and Container Management",
       "message": "Development of dedicated virtual machine and LXC container views is underway, including resource monitoring, operational controls and detailed guest information. Step-by-step creation wizards are planned for future development.",
