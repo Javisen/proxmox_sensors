@@ -1,29 +1,29 @@
 {
   "notices": [
     {
-      "id": "release-v5.2.7",
+      "id": "upcoming-v5.3.0",
       "active": true,
       "level": "info",
-      "title": "V5.2.7 Release Now Available",
-      "message": "Proxmox Extended Sensors V5.2.7 improves SMART hardware compatibility, shows Power Cycles for supported disks, and avoids unavailable SMART entities for unsupported attributes. It also distinguishes a USB adapter's standby-protection limitation from a Sidecar service failure.",
+      "title": "Coming Soon: V5.3.0 – Proxmox Datacenter Manager Expansion",
+      "message": "Proxmox Extended Sensors V5.3.0 introduces a major expansion of the Proxmox Datacenter Manager module, transforming it into a standalone centralized monitoring solution. Discover individual PVE nodes, PBS servers and datastores, detailed hardware metrics through the Sidecar, advanced remote diagnostics, task monitoring, backup operations and infrastructure updates. This release also addresses remote availability issues and introduces a completely redesigned interactive PDM dashboard with dedicated resource detail windows, responsive layouts and light and dark theme support.",
       "es": {
-        "title": "V5.2.7 ya disponible",
-        "message": "Proxmox Extended Sensors V5.2.7 mejora la compatibilidad SMART del hardware, muestra los ciclos de encendido de los discos compatibles y evita entidades SMART desconocidas para atributos no soportados. También distingue las limitaciones de protección del reposo en adaptadores USB de un fallo del servicio Sidecar."
+        "title": "Próximamente: V5.3.0 – Ampliación de Proxmox Datacenter Manager",
+        "message": "Proxmox Extended Sensors V5.3.0 introduce una importante ampliación del módulo Proxmox Datacenter Manager, convirtiéndolo en una solución autónoma de supervisión centralizada. Descubre nodos PVE individuales, servidores PBS y datastores, métricas detalladas de hardware mediante el Sidecar, diagnóstico avanzado de remotos, monitorización de tareas, operaciones de backup y actualizaciones de infraestructura. Esta versión también aborda problemas de disponibilidad de remotos e introduce un dashboard interactivo PDM completamente rediseñado, con ventanas de detalles propias, diseño adaptable y compatibilidad con los temas claro y oscuro."
       },
-      "link": "https://github.com/Javisen/proxmox_sensors/releases/tag/5.2.7",
-      "linkLabel": "GitHub"
+      "link": "https://proxmox-sensors.es/development/",
+      "linkLabel": "Development"
     },
     {
-      "id": "sidecar-v1.1.1",
+      "id": "sidecar-auto-update",
       "active": true,
-      "level": "warning",
-      "title": "Sidecar V1.1.1 Update Required",
-      "message": "V5.2.7 includes Sidecar V1.1.1. Update the Sidecar on every Proxmox VE node to receive the SMART compatibility and standby-protection fixes. The installer preserves your existing allowed IP configuration.",
+      "level": "info",
+      "title": "Coming Soon: Sidecar Automatic Updates",
+      "message": "A new Sidecar update system is in development to simplify maintenance across your Proxmox VE infrastructure. The planned features include optional automatic updates on each node, installation of verified stable versions, SHA-256 integrity checks, service health validation and automatic rollback if an update fails. A future native Home Assistant update entity will allow users to install Sidecar updates directly from the integration, protected by dedicated authentication. Automatic and remote updates will be optional and disabled by default, preserving existing configuration and security restrictions.",
       "es": {
-        "title": "Es necesario actualizar el Sidecar a V1.1.1",
-        "message": "V5.2.7 incluye Sidecar V1.1.1. Actualiza el Sidecar en cada nodo Proxmox VE para recibir las correcciones de compatibilidad SMART y protección del reposo. El instalador conserva la configuración existente de IP permitidas."
+        "title": "Próximamente: Actualizaciones automáticas del Sidecar",
+        "message": "Estamos desarrollando un nuevo sistema de actualización del Sidecar para simplificar el mantenimiento de toda tu infraestructura Proxmox VE. Las funcionalidades previstas incluyen actualizaciones automáticas opcionales en cada nodo, instalación de versiones estables verificadas, comprobación de integridad SHA-256, validación del funcionamiento del servicio y restauración automática si una actualización falla. Una futura entidad de actualización nativa de Home Assistant permitirá instalar las actualizaciones del Sidecar directamente desde la integración, mediante autenticación específica. Las actualizaciones automáticas y remotas serán opcionales y estarán desactivadas por defecto, conservando la configuración y las restricciones de seguridad existentes."
       },
-      "link": "https://github.com/Javisen/proxmox_sensors/releases/tag/5.2.7",
+      "link": "https://github.com/Javisen/proxmox_sensors/issues/122",
       "linkLabel": "GitHub"
     },
     {
@@ -31,11 +31,13 @@
       "active": true,
       "level": "info",
       "title": "Proxmox Extended Sensors for Windows",
-      "message": "We’re committed to making Proxmox administration and monitoring more accessible to administrators and homelab enthusiasts with a clear, easy-to-use native Windows app. We want tasks such as creating a virtual machine or an LXC container to be guided step by step, so that beginners can complete them without relying on community scripts or struggling with hard-to-understand settings. The application will show the status of your infrastructure and its sensors, helping you spot problems and act in time. We’re also designing a secure way to connect to and monitor remote Proxmox environments.",
+      "message": "Development of our native Windows application continues. Proxmox Extended Sensors for Windows brings infrastructure monitoring, detailed hardware information and virtual machine and LXC container management together in a modern, intuitive interface. Our goal is to make Proxmox administration more accessible through integrated management tools, step-by-step creation wizards and secure remote connectivity.",
       "es": {
         "title": "Proxmox Extended Sensors for Windows",
-        "message": "Estamos decididos a acercar la administración y la supervisión de Proxmox a administradores y entusiastas de los homelabs, con una aplicación nativa para Windows, clara y fácil de usar. Queremos que tareas como crear una máquina virtual o un contenedor LXC estén guiadas paso a paso, para que también quienes empiezan puedan realizarlas sin depender de scripts comunitarios ni enfrentarse a configuraciones difíciles de entender. La aplicación mostrará el estado de la infraestructura y sus sensores, y ayudará a detectar problemas para que puedas actuar a tiempo. También estamos diseñando una forma segura de conectar y supervisar instalaciones remotas."
-      }
+        "message": "Continúa el desarrollo de nuestra aplicación nativa para Windows. Proxmox Extended Sensors para Windows reúne la supervisión de infraestructura, información detallada del hardware y administración de máquinas virtuales y contenedores LXC en una interfaz moderna e intuitiva. Nuestro objetivo es facilitar la administración de Proxmox mediante herramientas de gestión integradas, asistentes de creación paso a paso y conectividad remota segura."
+      },
+      "link": "https://proxmox-sensors.es/pes-windows/",
+      "linkLabel": "PES Windows"
     }
   ]
 }
