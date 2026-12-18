@@ -8,10 +8,10 @@
       "status": "testing",
       "progress": null,
       "title": "Proxmox Datacenter Manager Expansion",
-      "message": "A major expansion of the Proxmox Datacenter Manager module is underway, focusing on centralized infrastructure monitoring, advanced diagnostics and operational health. Development will take advantage of the capabilities available in PDM 1.2.1.",
+      "message": "The expanded PDM module provides standalone centralized infrastructure monitoring, with individual PVE nodes, PBS servers and datastores, configurable friendly names, detailed resource metrics and integrated Sidecar hardware monitoring. The implementation is currently undergoing validation with PDM 1.2.1.",
       "es": {
         "title": "Ampliación de Proxmox Datacenter Manager",
-        "message": "En desarrollo una importante ampliación del módulo Proxmox Datacenter Manager, centrada en la monitorización centralizada de la infraestructura, el diagnóstico avanzado y la salud operativa. El desarrollo aprovechará las capacidades disponibles en PDM 1.2.1."
+        "message": "El módulo PDM ampliado proporciona monitorización centralizada e independiente de la infraestructura, con nodos PVE individuales, servidores PBS y datastores, nombres amigables configurables, métricas detalladas de recursos y monitorización de hardware mediante Sidecar. La implementación se encuentra actualmente en fase de validación con PDM 1.2.1."
       }
     },
     {
@@ -20,10 +20,10 @@
       "status": "testing",
       "progress": null,
       "title": "PDM Remote Availability Improvements (#118)",
-      "message": "Improving the handling of unreachable remotes to ensure that monitoring remains available for the rest of the datacenter when an individual remote becomes inaccessible.",
+      "message": "Improved handling of partial remote failures has been implemented, preserving valid resource information and allowing healthy remotes to continue updating independently. Real-world disconnection and recovery validation is pending.",
       "es": {
         "title": "Mejoras de disponibilidad de remotos PDM (#118)",
-        "message": "Mejorando la gestión de remotos inaccesibles para garantizar que la monitorización del resto del datacenter permanezca disponible cuando un remoto individual pierde la conexión."
+        "message": "Implementada una gestión mejorada de fallos parciales de remotos, conservando la información válida de los recursos y permitiendo que los remotos operativos continúen actualizándose de forma independiente. Pendiente la validación real de desconexión y recuperación."
       }
     },
     {
@@ -32,10 +32,10 @@
       "status": "planned",
       "progress": null,
       "title": "PDM Advanced Remote Diagnostics",
-      "message": "Enhanced remote health monitoring is planned, including connection status, degraded services, communication errors and data freshness indicators.",
+      "message": "Initial connection status and data freshness indicators are already implemented. Further diagnostic capabilities are planned, including detailed communication errors, degraded services and enhanced remote health information.",
       "es": {
         "title": "Diagnóstico avanzado de remotos PDM",
-        "message": "Prevista una ampliación de la monitorización del estado de los remotos, incluyendo estado de conexión, servicios degradados, errores de comunicación e indicadores de actualización de los datos."
+        "message": "Ya están implementados los indicadores iniciales de estado de conexión y actualización de los datos. Está prevista una ampliación del diagnóstico con errores detallados de comunicación, servicios degradados e información avanzada sobre la salud de los remotos."
       }
     },
     {
@@ -44,10 +44,10 @@
       "status": "testing",
       "progress": null,
       "title": "PDM Global Task Monitoring",
-      "message": "Planned centralized monitoring of active and completed tasks across managed PVE and PBS remotes, including successful operations, warnings and failures.",
+      "message": "Centralized task monitoring has been implemented, providing summaries of successful operations, warnings and failures, together with PBS task activity and the latest available Backup, Garbage Collection, Prune, Verify and Sync results.",
       "es": {
         "title": "Monitorización global de tareas PDM",
-        "message": "Prevista la monitorización centralizada de tareas activas y completadas en los remotos PVE y PBS gestionados, incluyendo operaciones satisfactorias, advertencias y errores."
+        "message": "Implementada la monitorización centralizada de tareas, proporcionando resúmenes de operaciones satisfactorias, advertencias y errores, junto con la actividad de tareas PBS y los últimos resultados disponibles de Backup, Garbage Collection, Prune, Verify y Sync."
       }
     },
     {
@@ -56,10 +56,10 @@
       "status": "testing",
       "progress": null,
       "title": "PDM Infrastructure Health Monitoring",
-      "message": "Exploring additional infrastructure health indicators, including nodes requiring attention, PBS datastore health, maintenance status and storage capacity alerts.",
+      "message": "Infrastructure monitoring now includes individual node status, CPU and memory utilization, storage capacity, system versions, pending updates, Sidecar status and hardware temperatures. PBS monitoring also provides server metrics, datastore capacity, backup inventory and maintenance operation results.",
       "es": {
         "title": "Monitorización de la salud de la infraestructura PDM",
-        "message": "En estudio nuevos indicadores de salud de la infraestructura, incluyendo nodos que requieren atención, estado de los datastores PBS, mantenimiento y alertas de capacidad de almacenamiento."
+        "message": "La monitorización de infraestructura incluye ahora el estado individual de los nodos, utilización de CPU y memoria, capacidad de almacenamiento, versiones del sistema, actualizaciones pendientes, estado del Sidecar y temperaturas del hardware. La monitorización PBS también proporciona métricas del servidor, capacidad de los datastores, inventario de backups y resultados de las operaciones de mantenimiento."
       }
     },
     {
@@ -68,10 +68,22 @@
       "status": "completed",
       "progress": null,
       "title": "Expanded and Redesigned PDM Dashboard",
-      "message": "A major visual and functional evolution of the PDM dashboard is planned. The new design will provide clearer infrastructure overviews, enhanced resource visualizations, intuitive health indicators, centralized alerts and improved responsive layouts, while preserving the visual identity of Proxmox Extended Sensors.",
+      "message": "The interactive PDM dashboard has been completely redesigned, inspired by the original Proxmox Datacenter Manager interface while preserving the visual identity of PES. It includes graphical resource indicators, centralized inventory, task summaries, updates, alerts and individual resource cards with dedicated interactive detail windows. Light and dark themes have been validated in Home Assistant.",
       "es": {
         "title": "Ampliación y rediseño del dashboard PDM",
-        "message": "Prevista una importante evolución visual y funcional del dashboard PDM. El nuevo diseño ofrecerá una visión más clara de la infraestructura, mejores representaciones gráficas de los recursos, indicadores de salud intuitivos, alertas centralizadas y un diseño adaptable mejorado, manteniendo la identidad visual de Proxmox Extended Sensors."
+        "message": "El dashboard interactivo PDM ha sido completamente rediseñado, tomando como referencia la interfaz original de Proxmox Datacenter Manager y conservando la identidad visual de PES. Incluye indicadores gráficos de recursos, inventario centralizado, resúmenes de tareas, actualizaciones, alertas y tarjetas individuales con ventanas de detalles interactivas propias. Los temas claro y oscuro han sido validados en Home Assistant."
+      }
+    },
+    {
+      "id": "sidecar-auto-update",
+      "active": true,
+      "status": "development",
+      "progress": null,
+      "title": "Sidecar Automatic Update System (#122)",
+      "message": "A new optional Sidecar update system is being developed in collaboration with @PetziAt. Planned capabilities include automatic node-level updates, version-pinned downloads, SHA-256 integrity verification, service health checks and automatic rollback. Direct updates from Home Assistant using dedicated authentication are planned for a subsequent phase. Automatic updates will be disabled by default.",
+      "es": {
+        "title": "Sistema de actualización automática del Sidecar (#122)",
+        "message": "En desarrollo un nuevo sistema opcional de actualización del Sidecar en colaboración con @PetziAt. Las funcionalidades previstas incluyen actualizaciones automáticas por nodo, descargas de versiones específicas, verificación de integridad SHA-256, comprobación del funcionamiento del servicio y restauración automática ante fallos. Las actualizaciones directas desde Home Assistant mediante autenticación específica están previstas para una fase posterior. Las actualizaciones automáticas estarán desactivadas por defecto."
       }
     },
     {
@@ -80,10 +92,10 @@
       "status": "testing",
       "progress": null,
       "title": "Proxmox Extended Sensors for Windows",
-      "message": "Development continues on a native Windows application for Proxmox administration and monitoring. Built with C# and WinUI 3, PES Windows aims to provide an intuitive and independent management experience for administrators and homelab enthusiasts.",
+      "message": "The native Windows application, built with C# and WinUI 3, is undergoing functional testing. Infrastructure monitoring, secure connections and virtual machine and container management provide the foundation for an independent Proxmox administration experience.",
       "es": {
         "title": "Proxmox Extended Sensors para Windows",
-        "message": "Continúa el desarrollo de una aplicación nativa para Windows destinada a la administración y supervisión de Proxmox. Desarrollada con C# y WinUI 3, PES Windows tiene como objetivo ofrecer una experiencia de gestión intuitiva e independiente para administradores y entusiastas de los homelabs."
+        "message": "La aplicación nativa para Windows, desarrollada con C# y WinUI 3, se encuentra en fase de pruebas funcionales. La monitorización de infraestructura, las conexiones seguras y la gestión de máquinas virtuales y contenedores constituyen la base de una experiencia independiente de administración de Proxmox."
       }
     },
     {
@@ -104,10 +116,10 @@
       "status": "completed",
       "progress": null,
       "title": "PES Windows – Infrastructure and Node Monitoring",
-      "message": "Development of the native infrastructure dashboard continues, providing cluster and node monitoring, resource utilization, hardware information, temperatures, storage health and system service status.",
+      "message": "The native infrastructure dashboard has been implemented, providing cluster and individual node monitoring, resource utilization, detailed hardware information, temperatures, storage health and system service status.",
       "es": {
         "title": "PES Windows – Monitorización de infraestructura y nodos",
-        "message": "Continúa el desarrollo del panel nativo de infraestructura, proporcionando monitorización de clústeres y nodos, consumo de recursos, información de hardware, temperaturas, salud del almacenamiento y estado de los servicios del sistema."
+        "message": "Implementado el dashboard nativo de infraestructura, proporcionando monitorización de clústeres y nodos individuales, utilización de recursos, información detallada del hardware, temperaturas, salud del almacenamiento y estado de los servicios del sistema."
       }
     },
     {
@@ -116,10 +128,10 @@
       "status": "testing",
       "progress": null,
       "title": "PES Windows – Virtual Machine and Container Management",
-      "message": "Development of dedicated virtual machine and LXC container views is underway, including resource monitoring, operational controls and detailed guest information. Step-by-step creation wizards are planned for future development.",
+      "message": "Dedicated virtual machine and LXC container management views are undergoing functional testing, including resource monitoring, operational controls and detailed guest information. Integrated step-by-step creation wizards are planned for future development.",
       "es": {
         "title": "PES Windows – Gestión de máquinas virtuales y contenedores",
-        "message": "En desarrollo las vistas específicas para máquinas virtuales y contenedores LXC, incluyendo monitorización de recursos, controles de administración e información detallada de los invitados. Los asistentes de creación paso a paso están previstos para futuras fases de desarrollo."
+        "message": "Las vistas específicas de gestión de máquinas virtuales y contenedores LXC se encuentran en fase de pruebas funcionales, incluyendo monitorización de recursos, controles de administración e información detallada de los invitados. Los asistentes integrados de creación paso a paso están previstos para futuras fases de desarrollo."
       }
     }
   ]
