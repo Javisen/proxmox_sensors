@@ -44,12 +44,14 @@ class DiskSmartSchedule:
         self.last_good = {}
         self.status = {}
         self.generation = {}
+        self.location = {}
 
     def invalidate(self, identifier):
         self.generation[identifier] = self.generation.get(identifier, 0) + 1
         self.last_attempt.pop(identifier, None)
         self.last_good.pop(identifier, None)
         self.status.pop(identifier, None)
+        self.location.pop(identifier, None)
 
     def due(self, identifier, now, minutes, enabled):
         previous = self.last_attempt.get(identifier)
@@ -62,6 +64,11 @@ class DiskSmartSchedule:
             return
         status = response.get("status")
         self.status[identifier] = status if status in {"ok", "standby", "unsupported", "error"} else "error"
+        # keep this on failed reads too, that's when the bay matters
+        if "bay" in response:
+            self.location[identifier] = {
+                key: response.get(key) for key in ("bay", "bay_source", "enclosure")
+            }
         if status == "ok" and isinstance(response.get("data"), dict):
             self.last_good[identifier] = (response["data"], timestamp)
 
@@ -78,4 +85,5 @@ class DiskSmartSchedule:
             "last_read": last[1] if last else None,
             "age_seconds": max(0, int(now - last[1])) if last else None,
             "status": "disabled" if not enabled else self.status.get(identifier, "pending"),
+            "location": self.location.get(identifier),
         }

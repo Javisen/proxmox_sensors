@@ -18,6 +18,7 @@ import sys
 from urllib.parse import parse_qs, urlsplit
 
 CONFIG_PATH = "/etc/proxmox-sensors/sidecar.conf"
+SAS_DEVICES = Path("/sys/class/sas_device")
 SIDECAR_VERSION = "1.1.1"
 SIDECAR_CAPABILITIES = ("smart-disk", "smart-extended")
 
@@ -105,7 +106,29 @@ def load_smart_settings():
     SMART_SCAN_WORKERS = number("SMART_SCAN_WORKERS", SMART_SCAN_WORKERS, 1, 8)
 
 
+def load_bay_map():
+    """BAY_MAP as {(enclosure id or None, bay): label}."""
+    mapping = {}
+    with open(CONFIG_PATH, "r", encoding="utf-8") as config_file:
+        for raw_line in config_file:
+            key, _, value = raw_line.partition("=")
+            if key.strip() != "BAY_MAP":
+                continue
+            for item in filter(str.strip, value.strip().strip("\"'").split(",")):
+                detected, _, label = item.rpartition(":")
+                enclosure, _, bay = detected.strip().lower().rpartition("/")
+                label = label.strip()
+                if not bay.isdecimal() or not label:
+                    print(f"Ignoring BAY_MAP entry {item.strip()}: expected bay:label")
+                    continue
+                mapping[enclosure or None, int(bay)] = (
+                    int(label) if label.isdecimal() else label
+                )
+    return mapping
+
+
 ALLOWED_IPS = None
+BAY_MAP = {}
 
 STORCLI_CANDIDATES = (
     "storcli64",
@@ -243,6 +266,46 @@ def _cached_hba_temps():
 STANDBY = object()
 
 
+def _read_sysfs(path):
+    try:
+        return path.read_text(encoding="ascii").strip()
+    except (OSError, UnicodeDecodeError):
+        return ""
+
+
+def _disk_bay(device):
+    """Bay number for a disk, read from sysfs so it can't wake the disk."""
+    bay = enclosure = source = ""
+    try:
+        device = device.resolve(strict=True)
+        slot = next(device.glob("enclosure_device:*"), None)
+    except (OSError, RuntimeError):
+        slot = None
+    if slot:
+        bay = _read_sysfs(slot / "slot")
+        enclosure = _read_sysfs(slot / ".." / "id")
+        source = "enclosure"
+    if not bay.isdecimal():
+        end_device = next(
+            (part for part in reversed(device.parts) if part.startswith("end_device-")),
+            None,
+        )
+        if end_device:
+            bay = _read_sysfs(SAS_DEVICES / end_device / "bay_identifier")
+            enclosure = _read_sysfs(SAS_DEVICES / end_device / "enclosure_identifier")
+            # no expander means this is just the hba port, so it depends on the cabling
+            expander = any(part.startswith("expander-") for part in device.parts)
+            source = "backplane" if expander else "controller"
+    if not bay.isdecimal():
+        return {"bay": None, "bay_source": None, "enclosure": None}
+
+    bay, enclosure = int(bay), enclosure.lower() or None
+    label = BAY_MAP.get((enclosure, bay), BAY_MAP.get((None, bay)))
+    if label is not None:
+        bay, source = label, "custom"
+    return {"bay": bay, "bay_source": source, "enclosure": enclosure}
+
+
 def _standby_args():
     # no ",5" like /smart-disk uses: disks that can't report a power state still get read
     return ["-n", "standby,3"] if SMART_STANDBY_PROTECT else []
@@ -376,6 +439,9 @@ def scan_smart(previous, started_at):
                     "device_type": device_type,
                     "path": device,
                 }
+            smart_data[device_key].update(
+                _disk_bay(Path("/sys/block", device_key, "device"))
+            )
 
         return smart_data
 
@@ -552,6 +618,13 @@ class Handler(BaseHTTPRequestHandler):
         if not re.fullmatch(r"/dev/[A-Za-z0-9_./-]+", path) or ".." in path.split("/"):
             self._send_error_response("Invalid block device path")
             return
+        location = {}
+
+        def reply(status, **extra):
+            self._send_json_response(
+                json.dumps({"status": status, **location, **extra})
+            )
+
         try:
             device_stat = os.stat(path)
             if not stat.S_ISBLK(device_stat.st_mode):
@@ -562,6 +635,7 @@ class Handler(BaseHTTPRequestHandler):
                 sysfs_device = Path(
                     f"/sys/dev/block/{os.major(device_stat.st_rdev)}:{os.minor(device_stat.st_rdev)}"
                 ).resolve(strict=True)
+                location = _disk_bay(sysfs_device / "device")
                 for parent in (sysfs_device, *sysfs_device.parents):
                     vendor = parent / "idVendor"
                     product = parent / "idProduct"
@@ -589,7 +663,7 @@ class Handler(BaseHTTPRequestHandler):
             result = subprocess.run(command, capture_output=True, text=True, timeout=7)
             if protect == ["1"] and result.returncode in (3, 5):
                 status = "standby" if result.returncode == 3 else "unsupported"
-                self._send_json_response(json.dumps({"status": status}))
+                reply(status)
                 return
             try:
                 raw = json.loads(result.stdout)
@@ -621,7 +695,7 @@ class Handler(BaseHTTPRequestHandler):
                 )
                 if protect == ["1"] and result.returncode in (3, 5):
                     status = "standby" if result.returncode == 3 else "unsupported"
-                    self._send_json_response(json.dumps({"status": status}))
+                    reply(status)
                     return
                 raw = json.loads(result.stdout)
             if (
@@ -629,12 +703,12 @@ class Handler(BaseHTTPRequestHandler):
                 or not isinstance(raw.get("smart_status"), dict)
                 or type(raw["smart_status"].get("passed")) is not bool
             ):
-                self._send_json_response(json.dumps({"status": "error"}))
+                reply("error")
                 return
             parsed = self._parse_smart_info(raw, result.returncode)
-            self._send_json_response(json.dumps({"status": "ok", "data": parsed}))
+            reply("ok", data=parsed)
         except (OSError, ValueError, subprocess.TimeoutExpired):
-            self._send_json_response(json.dumps({"status": "error"}))
+            reply("error")
 
     def _handle_smart_extended(self):
         """Extended SMART data with more details."""
@@ -1473,12 +1547,13 @@ SMART_CACHE = SmartCache(scan_smart)
 
 
 def main():
-    global ALLOWED_IPS
+    global ALLOWED_IPS, BAY_MAP
     if sys.argv[1:] == ["--version"]:
         print(SIDECAR_VERSION)
         return
     ALLOWED_IPS = load_allowed_ips()
     load_smart_settings()
+    BAY_MAP = load_bay_map()
     port = 9000
     if SMART_BACKGROUND_REFRESH and SMART_CACHE_SECONDS:
         threading.Thread(target=SMART_CACHE.run_forever, daemon=True).start()
@@ -1490,6 +1565,8 @@ def main():
         f"standby protect: {SMART_STANDBY_PROTECT}, force read hours: {SMART_FORCE_READ_HOURS}, "
         f"scan workers: {SMART_SCAN_WORKERS}"
     )
+    if BAY_MAP:
+        print(f"Bay map: {len(BAY_MAP)} entries")
     print("Endpoints:")
     print("  GET /sensors         - lm-sensors data")
     print("  GET /smart           - Basic SMART data (fast)")
