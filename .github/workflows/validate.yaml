@@ -31,3 +31,17 @@ jobs:
         with:
           category: integration
           ignore: brands
+
+  sidecar-manifest:
+    name: Sidecar manifest
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # full history: the pinned commit is read with `git show`
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - name: Validate pinned Sidecar release
+        run: python3 scripts/sidecar-manifest.py check

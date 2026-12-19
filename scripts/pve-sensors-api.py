@@ -18,7 +18,7 @@ import sys
 from urllib.parse import parse_qs, urlsplit
 
 CONFIG_PATH = "/etc/proxmox-sensors/sidecar.conf"
-SIDECAR_VERSION = "1.1.1"
+SIDECAR_VERSION = "1.2.0"
 SIDECAR_CAPABILITIES = ("smart-disk", "smart-extended")
 
 # defaults for the optional SMART_* settings in sidecar.conf, see load_smart_settings()
@@ -475,9 +475,28 @@ class SmartCache:
         return data
 
 
+# The only request accepted from loopback without being listed in ALLOWED_IPS.
+# pve-sensors-update uses it to verify the running service after an update.
+# It returns version and capabilities only and never polls hardware.
+LOOPBACK_HEALTH_PATH = "/health?compat=1"
+
+
+def _is_loopback(address):
+    try:
+        return ipaddress.ip_address(address).is_loopback
+    except ValueError:
+        return False
+
+
 class Handler(BaseHTTPRequestHandler):
     def _client_is_allowed(self):
-        return self.client_address[0] in ALLOWED_IPS
+        if self.client_address[0] in ALLOWED_IPS:
+            return True
+        return (
+            self.command == "GET"
+            and self.path == LOOPBACK_HEALTH_PATH
+            and _is_loopback(self.client_address[0])
+        )
 
     def _send_forbidden(self):
         payload = json.dumps({"error": "forbidden"})

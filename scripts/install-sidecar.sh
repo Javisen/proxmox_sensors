@@ -6,6 +6,9 @@ SIDECAR_PATH="/usr/local/bin/pve-sensors-api.py"
 CONFIG_DIR="/etc/proxmox-sensors"
 CONFIG_PATH="${CONFIG_DIR}/sidecar.conf"
 SERVICE_PATH="/etc/systemd/system/pve-sensors.service"
+UPDATER_PATH="/usr/local/sbin/pve-sensors-update"
+UPDATE_SERVICE_PATH="/etc/systemd/system/pve-sensors-update.service"
+UPDATE_TIMER_PATH="/etc/systemd/system/pve-sensors-update.timer"
 
 if [[ ${EUID} -ne 0 ]]; then
   echo "This installer must be run as root."
@@ -67,6 +70,30 @@ PY
   echo "Invalid IP list. Please try again."
 done
 
+# Opt-in automatic updates, disabled unless explicitly enabled.
+DEFAULT_AUTO_UPDATE="n"
+case "$(sed -n 's/^[[:space:]]*AUTO_UPDATE[[:space:]]*=[[:space:]]*//p' "${CONFIG_PATH}" 2>/dev/null \
+  | tail -n1 | tr -d "\"' \r" | tr '[:upper:]' '[:lower:]')" in
+  1|true|yes|on) DEFAULT_AUTO_UPDATE="y" ;;
+esac
+echo
+echo "Automatic updates install new stable Sidecar releases from the official"
+echo "repository (SHA-256 verified, automatic rollback on failure)."
+if [[ "${DEFAULT_AUTO_UPDATE}" == "y" ]]; then
+  AUTO_UPDATE_PROMPT="Enable automatic updates? [Y/n]: "
+else
+  AUTO_UPDATE_PROMPT="Enable automatic updates? [y/N]: "
+fi
+while true; do
+  # Empty input keeps the current setting (default: disabled).
+  read -r -p "${AUTO_UPDATE_PROMPT}" AUTO_UPDATE_INPUT
+  case "$(echo "${AUTO_UPDATE_INPUT:-${DEFAULT_AUTO_UPDATE}}" | tr '[:upper:]' '[:lower:]')" in
+    y|yes) AUTO_UPDATE="true"; break ;;
+    n|no) AUTO_UPDATE="false"; break ;;
+  esac
+  echo "Please answer y or n."
+done
+
 if ! command -v sensors >/dev/null 2>&1; then
   echo "Installing lm-sensors for the /sensors endpoint..."
   apt-get update
@@ -74,26 +101,40 @@ if ! command -v sensors >/dev/null 2>&1; then
 fi
 
 install -d -m 0755 "${CONFIG_DIR}"
-python3 - "${CONFIG_PATH}" "${ALLOWED_INPUT// /}" <<'PY'
+# Set only ALLOWED_IPS and AUTO_UPDATE, keep every other line (e.g. SMART_*).
+python3 - "${CONFIG_PATH}" "${ALLOWED_INPUT// /}" "${AUTO_UPDATE}" <<'PY'
 from pathlib import Path
 import sys
 
 path = Path(sys.argv[1])
+values = {"ALLOWED_IPS": sys.argv[2], "AUTO_UPDATE": sys.argv[3]}
 lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
-lines = [line for line in lines if line.strip().split("=", 1)[0].strip() != "ALLOWED_IPS"]
-lines.append(f"ALLOWED_IPS={sys.argv[2]}")
+lines = [line for line in lines if line.strip().split("=", 1)[0].strip() not in values]
+lines.extend(f"{key}={value}" for key, value in values.items())
 path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 PY
 chmod 0644 "${CONFIG_PATH}"
 
+# Download a Python script to a temp file next to DEST, check its syntax,
+# then replace DEST atomically.
+DOWNLOAD_TMP=""
+trap 'if [[ -n "${DOWNLOAD_TMP}" ]]; then rm -f -- "${DOWNLOAD_TMP}"; fi' EXIT
+download_script() {
+  local name="$1" dest="$2"
+  DOWNLOAD_TMP="$(mktemp "${dest}.XXXXXX")"
+  curl -fsSL "${REPO_RAW}/${name}" -o "${DOWNLOAD_TMP}"
+  python3 -c 'import ast, pathlib, sys; ast.parse(pathlib.Path(sys.argv[1]).read_text())' "${DOWNLOAD_TMP}"
+  chmod 0755 "${DOWNLOAD_TMP}"
+  mv -f -- "${DOWNLOAD_TMP}" "${dest}"
+  DOWNLOAD_TMP=""
+}
+
 echo "Downloading Sidecar..."
-SIDECAR_DOWNLOAD="$(mktemp "${SIDECAR_PATH}.XXXXXX")"
-trap 'rm -f -- "${SIDECAR_DOWNLOAD}"' EXIT
-curl -fsSL "${REPO_RAW}/pve-sensors-api.py" -o "${SIDECAR_DOWNLOAD}"
-python3 -c 'import ast, pathlib, sys; ast.parse(pathlib.Path(sys.argv[1]).read_text())' "${SIDECAR_DOWNLOAD}"
-chmod 0755 "${SIDECAR_DOWNLOAD}"
-mv -f -- "${SIDECAR_DOWNLOAD}" "${SIDECAR_PATH}"
-trap - EXIT
+download_script pve-sensors-api.py "${SIDECAR_PATH}"
+
+echo "Downloading updater..."
+install -d -m 0755 "$(dirname "${UPDATER_PATH}")"
+download_script pve-sensors-update.py "${UPDATER_PATH}"
 
 cat > "${SERVICE_PATH}" <<'EOF'
 [Unit]
@@ -115,9 +156,46 @@ ProtectSystem=full
 WantedBy=multi-user.target
 EOF
 
+# The updater runs in its own oneshot unit, so the API daemon keeps its
+# hardening and never gets write access to /usr.
+cat > "${UPDATE_SERVICE_PATH}" <<'EOF'
+[Unit]
+Description=PVE Sensors Sidecar automatic update
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/sbin/pve-sensors-update
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=full
+ReadWritePaths=/usr/local/bin
+EOF
+
+cat > "${UPDATE_TIMER_PATH}" <<'EOF'
+[Unit]
+Description=Daily check for PVE Sensors Sidecar updates
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=6h
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
+
 systemctl daemon-reload
 systemctl enable pve-sensors.service >/dev/null
 systemctl restart pve-sensors.service
+if [[ "${AUTO_UPDATE}" == "true" ]]; then
+  systemctl enable --now pve-sensors-update.timer >/dev/null
+else
+  systemctl disable --now pve-sensors-update.timer >/dev/null 2>&1 || true
+fi
 
 sleep 1
 if systemctl is-active --quiet pve-sensors.service; then
@@ -126,6 +204,7 @@ if systemctl is-active --quiet pve-sensors.service; then
   echo "Allowed IP(s): ${ALLOWED_INPUT// /}"
   echo "Listening port: 9000"
   echo "Sidecar version: $(python3 "${SIDECAR_PATH}" --version)"
+  echo "Automatic updates: ${AUTO_UPDATE}"
 else
   echo
   echo "Sidecar failed to start."

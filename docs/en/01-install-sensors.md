@@ -71,6 +71,30 @@ Only the specified IP addresses will be allowed to access the Hardware Sidecar.
 
 The installer installs `lm-sensors` if it is missing and keeps the existing Sidecar configuration while updating the allowed IP list. SMART still requires `smartmontools` as described above.
 
+### Optional automatic updates
+
+The installer asks whether to enable automatic updates. They are **disabled by default**. Rerunning the installer keeps your previous answer as the default.
+
+When enabled, `pve-sensors-update.timer` runs `/usr/local/sbin/pve-sensors-update` once a day at a random time. The updater:
+
+- installs only the stable version published in the [official release manifest](https://github.com/Javisen/proxmox_sensors/blob/main/scripts/sidecar-versions.json), and never downgrades;
+- downloads only from the official repository over HTTPS, pinned to a specific commit, and verifies the file's SHA-256 checksum and version before installing it;
+- keeps `sidecar.conf` and the service's security settings unchanged;
+- restarts the Sidecar and checks that it reports the new version. If it doesn't, the previous version is restored automatically from `/usr/local/bin/pve-sensors-api.py.bak`.
+
+The API service itself never updates itself. The update runs in the separate `pve-sensors-update.service`. To check the running version after an update, the updater queries `GET /health?compat=1` from the node itself. This is the only request the Sidecar accepts from `127.0.0.1` without listing it in `ALLOWED_IPS`. It returns only the version and capabilities and does not read sensors or disks.
+
+Useful commands:
+
+```bash
+pve-sensors-update --check   # show whether an update is available, change nothing
+pve-sensors-update --force   # update now, even if automatic updates are disabled
+journalctl -u pve-sensors-update.service   # update log
+systemctl list-timers pve-sensors-update.timer   # next scheduled run
+```
+
+To turn automatic updates on or off later, rerun the installer.
+
 ### Optional SMART scan settings
 
 These settings control the shared basic SMART scan behind `/smart`, `/smart-extended` and the full `/health` report. `/smart-extended` may still make additional per-disk detail requests. Home Assistant only uses `/smart` when **physical disks** is turned off in the integration. With physical disks on (the default), each disk is read on its own through `/smart-disk` and these settings don't change anything.
