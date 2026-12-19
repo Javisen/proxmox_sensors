@@ -56,6 +56,6 @@ jobs:
         with:
           python-version: "3.x"
       - name: Updater unit tests
-        run: python3 -m unittest discover -s tests -p "test_sidecar_*.py" -v
+        run: python3 -m unittest discover -s scripts -p "test_sidecar_*.py" -v
       - name: Shellcheck installer
         run: shellcheck -S warning scripts/install-sidecar.sh

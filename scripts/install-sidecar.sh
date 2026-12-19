@@ -175,7 +175,7 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/python3 /usr/local/sbin/pve-sensors-update
-# 3: release source temporarily unreachable, retried on the next run
+# 3: temporary problem (source unreachable, installer running), retried next run
 SuccessExitStatus=3
 StateDirectory=pve-sensors-update
 
@@ -214,6 +214,8 @@ fi
 
 sleep 1
 if systemctl is-active --quiet pve-sensors.service; then
+  # A fresh install supersedes any interrupted automatic update.
+  rm -f -- /var/lib/pve-sensors-update/pending
   echo
   echo "Sidecar installed/updated successfully."
   echo "Allowed IP(s): ${ALLOWED_INPUT// /}"

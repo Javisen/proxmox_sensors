@@ -94,7 +94,7 @@ journalctl -u pve-sensors-update.service   # update log
 systemctl list-timers pve-sensors-update.timer   # next scheduled run
 ```
 
-Exit codes: `0` up to date or updated, `1` update aborted or rolled back, `2` rollback failed (check `pve-sensors.service` manually), `3` release source temporarily unreachable (retried on the next run, not reported as a failure).
+Exit codes: `0` up to date, updated, or a non-release build left alone; `1` update aborted (e.g. checksum mismatch, pinned file no longer available) or rolled back; `2` rollback failed (check `pve-sensors.service` manually); `3` temporary problem such as an unreachable release source or an installer run in progress (retried on the next run, not reported as a failure).
 
 To turn automatic updates on or off later, rerun the installer. The updater itself is only updated by rerunning the installer.
 

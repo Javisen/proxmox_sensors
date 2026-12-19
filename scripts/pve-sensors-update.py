@@ -62,7 +62,10 @@ HTTP_TIMEOUT_SECONDS = 15
 EXIT_OK = 0
 EXIT_FAILED = 1  # nothing changed, or the update was rolled back
 EXIT_ROLLBACK_FAILED = 2  # manual intervention required
-EXIT_UNAVAILABLE = 3  # release source temporarily unreachable, retried next run
+EXIT_RETRY = 3  # temporary (source unreachable, lock busy), retried next run
+
+# HTTP status codes that are worth retrying on the next run.
+RETRY_HTTP_CODES = {408, 425, 429}
 
 
 class UpdateError(Exception):
@@ -70,6 +73,10 @@ class UpdateError(Exception):
 
 
 class SourceUnavailable(UpdateError):
+    pass
+
+
+class UnknownVersion(UpdateError):
     pass
 
 
@@ -132,7 +139,7 @@ def inspect_source(source):
         raise UpdateError(f"Sidecar source is not valid Python: {err}") from err
     found, version = _module_constant(tree, "SIDECAR_VERSION")
     if found and not (isinstance(version, str) and VERSION_RE.fullmatch(version)):
-        raise UpdateError(f"Unrecognised SIDECAR_VERSION {version!r}, refusing to update")
+        raise UnknownVersion(f"Unrecognised SIDECAR_VERSION {version!r}")
     _, path = _module_constant(tree, "LOOPBACK_HEALTH_PATH")
     return (version if found else None), path == LOOPBACK_HEALTH_PATH
 
@@ -154,7 +161,11 @@ def parse_version(value):
 
 
 def update_available(installed, latest):
-    """Same rules as the integration: Legacy is outdated, never downgrade."""
+    """Legacy (None) is outdated; otherwise only a newer latest. Never downgrade.
+
+    Unrecognised versions never get here (UnknownVersion), matching the
+    integration, which reports no update for them.
+    """
     if installed is None:
         return True
     return parse_version(latest) > parse_version(installed)
@@ -203,10 +214,15 @@ def read_pending():
     except FileNotFoundError:
         return None
     except (OSError, ValueError) as err:
-        raise UpdateError(f"Unreadable pending marker {PENDING_PATH}: {err}") from err
+        raise UpdateError(_broken_marker(err)) from err
     if not isinstance(pending, dict) or not isinstance(pending.get("target"), str):
-        raise UpdateError(f"Invalid pending marker {PENDING_PATH}")
+        raise UpdateError(_broken_marker("unexpected content"))
     return pending
+
+
+def _broken_marker(reason):
+    return (f"Unreadable pending marker {PENDING_PATH} ({reason}). Check that "
+            f"{SERVICE} runs the intended version, then delete {PENDING_PATH}")
 
 
 def write_pending(pending):
@@ -245,9 +261,11 @@ def fetch(url, max_bytes):
         with _OPENER.open(request, timeout=HTTP_TIMEOUT_SECONDS) as response:
             data = response.read(max_bytes + 1)
     except urllib.error.HTTPError as err:
-        if 300 <= err.code < 400:
-            raise UpdateError(f"Download refused: {url}: {err}") from err
-        raise SourceUnavailable(f"Download failed: {url}: {err}") from err
+        # Server errors and rate limits are temporary; anything else (redirect,
+        # 404 for a vanished pin, 403) needs attention and fails the unit.
+        if err.code >= 500 or err.code in RETRY_HTTP_CODES:
+            raise SourceUnavailable(f"Download failed: {url}: {err}") from err
+        raise UpdateError(f"Download refused: {url}: {err}") from err
     except (urllib.error.URLError, http.client.HTTPException, OSError) as err:
         raise SourceUnavailable(f"Download failed: {url}: {err}") from err
     if len(data) > max_bytes:
@@ -365,6 +383,13 @@ def verify_service(expected, check_health):
 def rollback(pending):
     previous = pending.get("previous")
     log(f"Rolling back to {previous or 'Legacy'}")
+    # A target that failed once is never accepted later, even if a retry
+    # after a failed rollback would happen to see it running.
+    pending["rejected"] = True
+    try:
+        write_pending(pending)
+    except OSError as err:
+        log(f"Could not mark {pending['target']} as rejected: {err}")
     try:
         atomic_write(SIDECAR_PATH, read_file(BACKUP_PATH), 0o755)
     except OSError as err:
@@ -399,14 +424,15 @@ def resume_pending(pending):
         clear_pending()
         log("Sidecar was changed outside the updater, discarding interrupted update")
         return EXIT_OK
+    if pending.get("rejected"):
+        log(f"{target} already failed verification, rolling back")
+        return rollback(pending)
+    # Interrupted before or during the restart: the old process may still run.
+    if not (service_active() and running_version() == target):
+        restart_service()
     if verify_service(target, check_health=True):
         clear_pending()
         log(f"Interrupted update to {target} verified")
-        return EXIT_OK
-    restart_service()
-    if verify_service(target, check_health=True):
-        clear_pending()
-        log(f"Interrupted update to {target} verified after restart")
         return EXIT_OK
     return rollback(pending)
 
@@ -451,7 +477,11 @@ def run(force=False, check_only=False):
         log("Manifest has no pinned Sidecar release, nothing to do")
         return EXIT_OK
 
-    previous, previous_loopback = inspect_file(SIDECAR_PATH)
+    try:
+        previous, previous_loopback = inspect_file(SIDECAR_PATH)
+    except UnknownVersion as err:
+        log(f"{err}: not a release build, leaving it alone")
+        return EXIT_OK
     if not update_available(previous, release["version"]):
         log(f"Sidecar {previous} is up to date (latest stable {release['version']})")
         return EXIT_OK
@@ -484,15 +514,15 @@ def main(argv=None):
         try:
             fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            log("Another pve-sensors-update or installer run is in progress")
-            return EXIT_FAILED
+            log("Another pve-sensors-update or installer run is in progress, retrying next run")
+            return EXIT_RETRY
         try:
             if not args.check:
                 remove_stale_temp_files()
             return run(force=args.force, check_only=args.check)
         except SourceUnavailable as err:
             log(f"Release source unavailable, will retry next run: {err}")
-            return EXIT_UNAVAILABLE
+            return EXIT_RETRY
         except (UpdateError, OSError, subprocess.SubprocessError) as err:
             log(f"Update aborted: {err}")
             return EXIT_FAILED

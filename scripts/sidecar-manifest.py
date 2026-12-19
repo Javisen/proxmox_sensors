@@ -125,7 +125,6 @@ def bump(commit, main_ref):
     }
     MANIFEST_PATH.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     print(f"Pinned Sidecar {version} to {full}")
-    print("Make sure this commit is pushed to Javisen/proxmox_sensors before publishing.")
 
 
 def check(main_ref):

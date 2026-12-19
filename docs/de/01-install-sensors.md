@@ -62,7 +62,7 @@ journalctl -u pve-sensors-update.service   # Update-Protokoll
 systemctl list-timers pve-sensors-update.timer   # nächster geplanter Lauf
 ```
 
-Exit-Codes: `0` aktuell oder aktualisiert, `1` Update abgebrochen oder zurückgerollt, `2` Rollback fehlgeschlagen (`pve-sensors.service` manuell prüfen), `3` Release-Quelle vorübergehend nicht erreichbar (wird beim nächsten Lauf erneut versucht und nicht als Fehler gewertet).
+Exit-Codes: `0` aktuell, aktualisiert oder ein Nicht-Release-Build unverändert gelassen; `1` Update abgebrochen (z. B. falsche Prüfsumme, gepinnte Datei nicht mehr verfügbar) oder zurückgerollt; `2` Rollback fehlgeschlagen (`pve-sensors.service` manuell prüfen); `3` vorübergehendes Problem, etwa eine nicht erreichbare Release-Quelle oder ein laufender Installer (wird beim nächsten Lauf erneut versucht und nicht als Fehler gewertet).
 
 Um automatische Updates später ein- oder auszuschalten, führe den Installer erneut aus. Der Updater selbst wird nur über den Installer aktualisiert.
 
