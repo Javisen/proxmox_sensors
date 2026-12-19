@@ -39,6 +39,35 @@ Nur die angegebenen IP-Adressen dürfen auf den Hardware-Sidecar zugreifen.
 
 > **Hinweis:** Wenn der Sidecar bereits installiert ist, führe denselben Befehl erneut aus, um die bestehende Installation zu aktualisieren und die autorisierten Home-Assistant-IP-Adressen zu konfigurieren.
 
+### Optionale automatische Updates
+
+Der Installer fragt, ob automatische Updates aktiviert werden sollen. Sie sind **standardmäßig deaktiviert**. Beim erneuten Ausführen des Installers ist deine letzte Antwort voreingestellt.
+
+Wenn aktiviert, startet `pve-sensors-update.timer` einmal täglich zu einer zufälligen Uhrzeit `/usr/local/sbin/pve-sensors-update`. Der Updater:
+
+- installiert nur die stabile Version aus dem [offiziellen Release-Manifest](https://github.com/Javisen/proxmox_sensors/blob/main/scripts/sidecar-versions.json) und macht nie ein Downgrade. Einen Sidecar mit unbekannter Version (z. B. einen Entwicklungs-Build) lässt er unverändert;
+- lädt nur über HTTPS aus dem offiziellen Repository, fest auf einen Commit gepinnt, und prüft vor der Installation SHA-256-Prüfsumme und Version der Datei;
+- lässt `sidecar.conf` und die Sicherheitseinstellungen des Dienstes unverändert;
+- startet den Sidecar neu und prüft, dass er die neue Version meldet und 15 Sekunden ohne Neustart läuft. Ist das nicht der Fall, stellt er automatisch die vorherige Version aus `/var/lib/pve-sensors-update/pve-sensors-api.py.bak` wieder her;
+- schließt ein unterbrochenes Update (z. B. durch einen Neustart) beim nächsten Lauf ab oder rollt es zurück.
+
+Der API-Dienst aktualisiert sich nie selbst. Das Update läuft im separaten `pve-sensors-update.service`. Um nach einem Update die laufende Version zu prüfen, fragt der Updater `GET /health?compat=1` lokal auf dem Node ab. Das ist die einzige Anfrage, die der Sidecar von einer Loopback-Adresse (`127.0.0.0/8`) annimmt, ohne dass sie in `ALLOWED_IPS` steht. Sie liefert nur Version und Capabilities und liest weder Sensoren noch Festplatten.
+
+Nützliche Befehle:
+
+```bash
+pve-sensors-update --check   # zeigt, ob ein Update verfügbar ist, ändert nichts
+pve-sensors-update --force   # jetzt aktualisieren, auch wenn automatische Updates deaktiviert sind
+journalctl -u pve-sensors-update.service   # Update-Protokoll
+systemctl list-timers pve-sensors-update.timer   # nächster geplanter Lauf
+```
+
+Exit-Codes: `0` aktuell oder aktualisiert, `1` Update abgebrochen oder zurückgerollt, `2` Rollback fehlgeschlagen (`pve-sensors.service` manuell prüfen), `3` Release-Quelle vorübergehend nicht erreichbar (wird beim nächsten Lauf erneut versucht und nicht als Fehler gewertet).
+
+Um automatische Updates später ein- oder auszuschalten, führe den Installer erneut aus. Der Updater selbst wird nur über den Installer aktualisiert.
+
+**Vertrauensmodell:** Gepinnte URL und SHA-256 stammen aus demselben Manifest im offiziellen `main`-Branch. Sie schützen vor manipulierten Downloads und davor, etwas anderes als das veröffentlichte Release zu installieren, aber nicht vor einem kompromittierten Repository. Wenn du künftigen Releases nicht automatisch vertrauen möchtest, lass automatische Updates deaktiviert.
+
 ## 5. Sidecar prüfen
 
 Überprüfe den Status des Sidecar-Dienstes:

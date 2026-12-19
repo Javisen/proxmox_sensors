@@ -2,8 +2,14 @@
 """Maintain and validate the pinned Sidecar release in sidecar-versions.json.
 
   bump <commit>  Pin latest_stable, sidecar.url and sidecar.sha256 to the
-                 pve-sensors-api.py of <commit> (must be on the official repo).
+                 pve-sensors-api.py of <commit>.
   check          Validate the manifest against the git history (used by CI).
+
+The pinned commit must already be on the official main branch (--main-ref,
+default origin/main). Release flow: merge the Sidecar change first, then pin
+its main commit in a separate commit or PR:
+
+  git fetch origin && python3 scripts/sidecar-manifest.py bump origin/main
 
 Works offline on the local git history; run from a full clone.
 """
@@ -43,24 +49,44 @@ def git(*args):
     return result.stdout
 
 
-def sidecar_version(source):
+def module_constant(source, name):
+    """Value of a top-level NAME = <constant> or NAME: T = <constant>, else None."""
     for node in ast.parse(source).body:
-        if isinstance(node, ast.Assign) and any(
-            isinstance(t, ast.Name) and t.id == "SIDECAR_VERSION" for t in node.targets
-        ):
-            value = getattr(node.value, "value", None)
-            if isinstance(value, str) and VERSION_RE.fullmatch(value):
-                return value
-    raise ManifestError("SIDECAR_VERSION not found")
+        if isinstance(node, ast.Assign):
+            targets, value = node.targets, node.value
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            targets, value = [node.target], node.value
+        else:
+            continue
+        if any(isinstance(t, ast.Name) and t.id == name for t in targets):
+            return value.value if isinstance(value, ast.Constant) else None
+    return None
+
+
+def sidecar_version(source):
+    value = module_constant(source, "SIDECAR_VERSION")
+    if isinstance(value, str) and VERSION_RE.fullmatch(value):
+        return value
+    raise ManifestError(f"SIDECAR_VERSION missing or not x.y.z: {value!r}")
 
 
 def loopback_health_path(source):
-    for node in ast.parse(source).body:
-        if isinstance(node, ast.Assign) and any(
-            isinstance(t, ast.Name) and t.id == "LOOPBACK_HEALTH_PATH" for t in node.targets
-        ):
-            return getattr(node.value, "value", None)
-    return None
+    return module_constant(source, "LOOPBACK_HEALTH_PATH")
+
+
+def require_on_main(commit, main_ref):
+    # A commit that is only reachable from a PR or fork may disappear or never be
+    # served under the official repository's raw URL.
+    git("rev-parse", "--verify", f"{main_ref}^{{commit}}")
+    result = subprocess.run(
+        ["git", "-C", str(ROOT), "merge-base", "--is-ancestor", commit, main_ref],
+        capture_output=True, check=False,
+    )
+    if result.returncode != 0:
+        raise ManifestError(
+            f"commit {commit} is not on {main_ref}; merge the Sidecar change first, "
+            "then pin a commit from main"
+        )
 
 
 def check_updatable(source, label):
@@ -84,8 +110,9 @@ def load_manifest():
         raise ManifestError(f"Cannot read {MANIFEST_PATH}: {err}") from err
 
 
-def bump(commit):
+def bump(commit, main_ref):
     full = git("rev-parse", "--verify", f"{commit}^{{commit}}").decode().strip()
+    require_on_main(full, main_ref)
     data = sidecar_at(full)
     source = data.decode("utf-8")
     version = sidecar_version(source)
@@ -101,7 +128,7 @@ def bump(commit):
     print("Make sure this commit is pushed to Javisen/proxmox_sensors before publishing.")
 
 
-def check():
+def check(main_ref):
     manifest = load_manifest()
     if manifest.get("schema_version") != 1:
         raise ManifestError("schema_version must be 1")
@@ -128,6 +155,7 @@ def check():
     if not isinstance(sha256, str) or not SHA256_RE.fullmatch(sha256):
         raise ManifestError("sidecar.sha256 must be 64 lowercase hex characters")
 
+    require_on_main(match.group("commit"), main_ref)
     data = sidecar_at(match.group("commit"))
     digest = hashlib.sha256(data).hexdigest()
     if digest != sha256:
@@ -144,6 +172,10 @@ def check():
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument(
+        "--main-ref", default="origin/main",
+        help="ref of the official main branch (default: origin/main)",
+    )
     sub = parser.add_subparsers(dest="command", required=True)
     bump_parser = sub.add_parser("bump", help="pin the Sidecar of a commit")
     bump_parser.add_argument("commit")
@@ -151,9 +183,9 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         if args.command == "bump":
-            bump(args.commit)
+            bump(args.commit, args.main_ref)
         else:
-            check()
+            check(args.main_ref)
     except (ManifestError, SyntaxError, UnicodeError) as err:
         print(f"Error: {err}", file=sys.stderr)
         return 1

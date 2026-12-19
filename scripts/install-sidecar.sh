@@ -9,6 +9,8 @@ SERVICE_PATH="/etc/systemd/system/pve-sensors.service"
 UPDATER_PATH="/usr/local/sbin/pve-sensors-update"
 UPDATE_SERVICE_PATH="/etc/systemd/system/pve-sensors-update.service"
 UPDATE_TIMER_PATH="/etc/systemd/system/pve-sensors-update.timer"
+# Shared with pve-sensors-update so installer and updater never overlap.
+LOCK_PATH="/run/pve-sensors-update.lock"
 
 if [[ ${EUID} -ne 0 ]]; then
   echo "This installer must be run as root."
@@ -94,6 +96,12 @@ while true; do
   echo "Please answer y or n."
 done
 
+exec 9>"${LOCK_PATH}"
+if ! flock -w 120 9; then
+  echo "Another Sidecar update or installation is still running. Try again later." >&2
+  exit 1
+fi
+
 if ! command -v sensors >/dev/null 2>&1; then
   echo "Installing lm-sensors for the /sensors endpoint..."
   apt-get update
@@ -167,11 +175,18 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/python3 /usr/local/sbin/pve-sensors-update
+# 3: release source temporarily unreachable, retried on the next run
+SuccessExitStatus=3
+StateDirectory=pve-sensors-update
 
 NoNewPrivileges=yes
 PrivateTmp=yes
+PrivateDevices=yes
 ProtectHome=yes
 ProtectSystem=full
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 ReadWritePaths=/usr/local/bin
 EOF
 
