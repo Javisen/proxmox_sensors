@@ -11,6 +11,8 @@ UPDATE_SERVICE_PATH="/etc/systemd/system/pve-sensors-update.service"
 UPDATE_TIMER_PATH="/etc/systemd/system/pve-sensors-update.timer"
 # Shared with pve-sensors-update so installer and updater never overlap.
 LOCK_PATH="/run/pve-sensors-update.lock"
+# Written by pve-sensors-update while an update is in progress.
+PENDING_PATH="/var/lib/pve-sensors-update/pending"
 
 if [[ ${EUID} -ne 0 ]]; then
   echo "This installer must be run as root."
@@ -215,7 +217,7 @@ fi
 sleep 1
 if systemctl is-active --quiet pve-sensors.service; then
   # A fresh install supersedes any interrupted automatic update.
-  rm -f -- /var/lib/pve-sensors-update/pending
+  rm -f -- "${PENDING_PATH}"
   echo
   echo "Sidecar installed/updated successfully."
   echo "Allowed IP(s): ${ALLOWED_INPUT// /}"

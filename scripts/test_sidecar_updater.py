@@ -65,6 +65,8 @@ class UpdaterTest(unittest.TestCase):
         u.STATE_DIR = state
         u.BACKUP_PATH = os.path.join(state, "pve-sensors-api.py.bak")
         u.PENDING_PATH = os.path.join(state, "pending")
+        u.REJECTED_PATH = os.path.join(state, "rejected")
+        u.RETRIES_PATH = os.path.join(state, "retries")
         u.CONFIG_PATH = os.path.join(self.tmp, "sidecar.conf")
         u.LOCK_PATH = os.path.join(self.tmp, "lock")
         self.write_conf("ALLOWED_IPS=10.0.0.1\nAUTO_UPDATE=true\n")
@@ -339,6 +341,7 @@ class UpdaterTest(unittest.TestCase):
         self.assertTrue(os.path.exists(self.upd.PENDING_PATH))
         self.assertEqual(self.upd.run(), 0)
         self.assert_unchanged()
+        self.assertEqual(self.restart_calls, 0)  # old version was healthy, no restart
 
     def test_pending_with_externally_replaced_sidecar(self):
         self.interrupt_after_replace()
@@ -369,6 +372,77 @@ class UpdaterTest(unittest.TestCase):
         self.behaviour["1.3.0"] = "ok"  # would now pass verification
         self.assertEqual(self.upd.run(), 1)
         self.assert_unchanged()
+        restarts = self.restart_calls
+        self.assertEqual(self.upd.run(), 1)  # third run: still rejected
+        self.assert_unchanged()
+        self.assertEqual(self.restart_calls, restarts)
+
+    # --- rejected releases (final review B1) -----------------------------------
+
+    def test_broken_release_installed_only_once(self):
+        self.behaviour["1.3.0"] = "dead"
+        self.assertEqual(self.run_main(), 1)
+        restarts = self.restart_calls
+        self.assertEqual(restarts, 2)  # install + rollback
+        for _ in range(2):
+            self.assertEqual(self.run_main(), 1)
+            self.assert_unchanged()
+        self.assertEqual(self.restart_calls, restarts)
+
+    def test_new_pin_lifts_rejection(self):
+        self.behaviour["1.3.0"] = "dead"
+        self.assertEqual(self.upd.run(), 1)
+        self.new = sidecar("1.3.1")
+        self.manifest["latest_stable"] = "1.3.1"
+        self.manifest["sidecar"]["sha256"] = hashlib.sha256(self.new).hexdigest()
+        self.assertEqual(self.upd.run(), 0)
+        self.assertEqual(self.content(), self.new)
+        self.assertFalse(os.path.exists(self.upd.REJECTED_PATH))
+
+    def test_force_retries_rejected_release(self):
+        self.behaviour["1.3.0"] = "dead"
+        self.assertEqual(self.upd.run(), 1)
+        self.behaviour["1.3.0"] = "ok"
+        self.assertEqual(self.upd.run(), 1)
+        self.assertEqual(self.upd.run(force=True), 0)
+        self.assertEqual(self.content(), self.new)
+        self.assertFalse(os.path.exists(self.upd.REJECTED_PATH))
+
+    def test_check_reports_rejected_without_changes(self):
+        self.behaviour["1.3.0"] = "dead"
+        self.assertEqual(self.upd.run(), 1)
+        restarts = self.restart_calls
+        self.assertEqual(self.upd.run(check_only=True), 0)
+        self.assertEqual(self.restart_calls, restarts)
+
+    def test_interrupted_rollback_reports_failure(self):
+        self.behaviour["1.3.0"] = "dead"
+        original = self.upd.restart_service
+        calls = []
+
+        def killed_after_rollback_write():
+            calls.append(1)
+            if len(calls) == 2:  # the rollback's restart
+                raise KeyboardInterrupt
+            original()
+
+        self.upd.restart_service = killed_after_rollback_write
+        with self.assertRaises(KeyboardInterrupt):
+            self.upd.run()
+        self.upd.restart_service = original
+        self.assertEqual(self.content(), sidecar("1.2.0"))
+        self.assertTrue(os.path.exists(self.upd.PENDING_PATH))
+        self.assertEqual(self.upd.run(), 1)  # rollback completed, still a failure
+        self.assertFalse(os.path.exists(self.upd.PENDING_PATH))
+        self.assertEqual(self.upd.run(), 1)  # and not reinstalled
+        self.assert_unchanged()
+
+    def test_externally_replaced_sidecar_not_running(self):
+        self.interrupt_after_replace()
+        self.put(sidecar("1.5.0"))
+        self.active = False
+        self.assertEqual(self.upd.run(), 2)
+        self.assertFalse(os.path.exists(self.upd.PENDING_PATH))
 
     def test_broken_marker_explains_what_to_do(self):
         os.makedirs(self.upd.STATE_DIR, exist_ok=True)
@@ -387,6 +461,21 @@ class UpdaterTest(unittest.TestCase):
         self.unreachable = True
         self.assertEqual(self.run_main(), 3)
         self.assert_unchanged()
+
+    def test_persistent_unavailability_becomes_failure(self):
+        self.unreachable = True
+        for run in range(1, self.upd.RETRY_LIMIT):
+            self.assertEqual(self.run_main(), 3, msg=f"run {run}")
+        self.assertEqual(self.run_main(), 1)
+        self.unreachable = False
+        self.assertEqual(self.run_main(), 0)
+        self.assertFalse(os.path.exists(self.upd.RETRIES_PATH))
+
+    def test_check_does_not_count_retries(self):
+        self.unreachable = True
+        for _ in range(self.upd.RETRY_LIMIT + 1):
+            self.assertEqual(self.run_main("--check"), 3)
+        self.assertFalse(os.path.exists(self.upd.RETRIES_PATH))
 
     def test_lock_busy_is_retried_not_failed(self):
         import fcntl
@@ -419,6 +508,11 @@ class FetchTest(unittest.TestCase):
     def test_non_https_refused(self):
         with self.assertRaisesRegex(self.upd.UpdateError, "non-HTTPS"):
             self.upd.fetch("http://raw.githubusercontent.com/x", 10)
+
+    def test_opener_has_no_default_redirect_handler(self):
+        handlers = self.upd._OPENER.handlers
+        self.assertFalse(any(type(h) is urllib.request.HTTPRedirectHandler for h in handlers))
+        self.assertTrue(any(isinstance(h, self.upd._NoRedirect) for h in handlers))
 
     def test_redirect_refused(self):
         handler = self.upd._NoRedirect()
@@ -458,6 +552,100 @@ class FetchTest(unittest.TestCase):
         self.upd._OPENER.open = lambda request, timeout: Response()
         with self.assertRaisesRegex(self.upd.UpdateError, "too large"):
             self.upd.fetch("https://raw.githubusercontent.com/x", 10)
+
+
+class RunningVersionTest(unittest.TestCase):
+    """The real loopback health check against a local HTTP server."""
+
+    def setUp(self):
+        import http.server
+        import threading
+
+        self.body = b'{"version": "1.2.0", "capabilities": []}'
+        test = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                test.path = self.path
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(test.body)
+
+            def log_message(self, *args):
+                pass
+
+        self.server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.upd = load_updater()
+        self.upd.HEALTH_URL = f"http://127.0.0.1:{self.server.server_port}/health?compat=1"
+
+    def test_reads_version(self):
+        self.assertEqual(self.upd.running_version(), "1.2.0")
+        self.assertEqual(self.path, "/health?compat=1")
+
+    def test_ignores_proxy_environment(self):
+        old = {k: os.environ.get(k) for k in ("http_proxy", "HTTP_PROXY", "no_proxy", "NO_PROXY")}
+        os.environ.update({"http_proxy": "http://192.0.2.1:9", "HTTP_PROXY": "http://192.0.2.1:9"})
+        os.environ.pop("no_proxy", None)
+        os.environ.pop("NO_PROXY", None)
+        try:
+            self.assertEqual(self.upd.running_version(), "1.2.0")
+        finally:
+            for k, v in old.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
+    def test_invalid_or_oversized_answer(self):
+        self.body = b"not json"
+        self.assertIsNone(self.upd.running_version())
+        self.body = b'{"version": "' + b"x" * 5000 + b'"}'
+        self.assertIsNone(self.upd.running_version())
+
+
+class LoopbackExceptionTest(unittest.TestCase):
+    """_client_is_allowed in pve-sensors-api.py."""
+
+    def setUp(self):
+        path = Path(__file__).resolve().parent / "pve-sensors-api.py"
+        spec = importlib.util.spec_from_file_location("pve_sensors_api", path)
+        self.api = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.api)
+        self.api.ALLOWED_IPS = frozenset({"10.0.0.1"})
+
+    def allowed(self, address, command, path):
+        handler = self.api.Handler.__new__(self.api.Handler)
+        handler.client_address = (address, 12345)
+        handler.command = command
+        handler.path = path
+        return handler._client_is_allowed()
+
+    def test_allowlisted_client_reaches_everything(self):
+        for path in ("/health", "/sensors", "/smart", "/health?compat=1"):
+            self.assertTrue(self.allowed("10.0.0.1", "GET", path))
+
+    def test_loopback_only_compat_health(self):
+        for address in ("127.0.0.1", "127.0.0.2", "::1"):
+            self.assertTrue(self.allowed(address, "GET", "/health?compat=1"), address)
+
+    def test_loopback_other_requests_refused(self):
+        for command, path in (
+            ("GET", "/health"),
+            ("GET", "/sensors"),
+            ("GET", "/health?compat=1&x=1"),
+            ("GET", "/health?compat=1/"),
+            ("GET", "/HEALTH?compat=1"),
+            ("POST", "/health?compat=1"),
+            ("HEAD", "/health?compat=1"),
+        ):
+            self.assertFalse(self.allowed("127.0.0.1", command, path), (command, path))
+
+    def test_other_clients_refused(self):
+        for address in ("10.0.0.2", "192.0.2.1", "0.0.0.0", "not-an-ip"):
+            self.assertFalse(self.allowed(address, "GET", "/health?compat=1"), address)
 
 
 if __name__ == "__main__":

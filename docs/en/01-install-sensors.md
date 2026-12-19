@@ -81,7 +81,8 @@ When enabled, `pve-sensors-update.timer` runs `/usr/local/sbin/pve-sensors-updat
 - downloads only from the official repository over HTTPS, pinned to a specific commit, and verifies the file's SHA-256 checksum and version before installing it;
 - keeps `sidecar.conf` and the service's security settings unchanged;
 - restarts the Sidecar and checks that it reports the new version and keeps running for 15 seconds without restarting. If it doesn't, the previous version is restored automatically from `/var/lib/pve-sensors-update/pve-sensors-api.py.bak`;
-- finishes or rolls back an update that was interrupted (e.g. by a reboot) on its next run.
+- finishes or rolls back an update that was interrupted (e.g. by a reboot) on its next run;
+- never installs a release again that failed on this node. It waits until the manifest pins a different file. `--force` retries it anyway.
 
 The API service never updates itself. The update runs in the separate `pve-sensors-update.service`. To check the running version after an update, the updater queries `GET /health?compat=1` from the node itself. This is the only request the Sidecar accepts from a loopback address (`127.0.0.0/8`) without listing it in `ALLOWED_IPS`. It returns only the version and capabilities and does not read sensors or disks.
 
@@ -89,12 +90,20 @@ Useful commands:
 
 ```bash
 pve-sensors-update --check   # show whether an update is available, change nothing
-pve-sensors-update --force   # update now, even if automatic updates are disabled
+pve-sensors-update --force   # update now, even if disabled; also retries a release that failed before
 journalctl -u pve-sensors-update.service   # update log
 systemctl list-timers pve-sensors-update.timer   # next scheduled run
 ```
 
-Exit codes: `0` up to date, updated, or a non-release build left alone; `1` update aborted (e.g. checksum mismatch, pinned file no longer available) or rolled back; `2` rollback failed (check `pve-sensors.service` manually); `3` temporary problem such as an unreachable release source or an installer run in progress (retried on the next run, not reported as a failure).
+Exit codes: `0` up to date, updated, or a non-release build left alone; `1` update aborted (e.g. checksum mismatch, pinned file no longer available) or rolled back; `2` rollback failed (check `pve-sensors.service` manually); `3` temporary problem such as an unreachable release source or an installer run in progress (retried on the next run, not reported as a failure). If the release source stays unreachable for 7 runs in a row, the run ends with `1` so the problem shows up in `systemctl --failed`.
+
+**Proxy:** systemd services don't read proxy settings from apt or `/etc/environment`. If the node reaches the internet only through a proxy, add it to the update service:
+
+```bash
+systemctl edit pve-sensors-update.service
+# [Service]
+# Environment=https_proxy=http://proxy.example:3128
+```
 
 To turn automatic updates on or off later, rerun the installer. The updater itself is only updated by rerunning the installer.
 

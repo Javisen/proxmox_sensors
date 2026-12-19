@@ -34,6 +34,10 @@ SIDECAR_PATH = "/usr/local/bin/pve-sensors-api.py"
 STATE_DIR = "/var/lib/pve-sensors-update"
 BACKUP_PATH = os.path.join(STATE_DIR, "pve-sensors-api.py.bak")
 PENDING_PATH = os.path.join(STATE_DIR, "pending")
+# Release (by SHA-256) that failed verification; kept across runs and rollbacks.
+REJECTED_PATH = os.path.join(STATE_DIR, "rejected")
+# Consecutive runs that ended with a temporary error.
+RETRIES_PATH = os.path.join(STATE_DIR, "retries")
 SERVICE = "pve-sensors.service"
 # Shared with install-sidecar.sh so installer and updater never overlap.
 LOCK_PATH = "/run/pve-sensors-update.lock"
@@ -58,6 +62,9 @@ STABILITY_SECONDS = 15
 MANIFEST_MAX_BYTES = 4096
 SIDECAR_MAX_BYTES = 2 * 1024 * 1024
 HTTP_TIMEOUT_SECONDS = 15
+# After this many consecutive temporary failures (one per day with the timer),
+# a persistent problem such as a missing proxy is reported as a failure.
+RETRY_LIMIT = 7
 
 EXIT_OK = 0
 EXIT_FAILED = 1  # nothing changed, or the update was rolled back
@@ -230,10 +237,47 @@ def write_pending(pending):
 
 
 def clear_pending():
+    _remove(PENDING_PATH)
+
+
+def _remove(path):
     try:
-        os.unlink(PENDING_PATH)
+        os.unlink(path)
     except FileNotFoundError:
         pass
+
+
+def _read_json(path):
+    try:
+        with open(path, "r", encoding="utf-8") as state_file:
+            return json.load(state_file)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        return None
+
+
+def mark_rejected(sha256, version):
+    os.makedirs(STATE_DIR, mode=0o755, exist_ok=True)
+    atomic_write(REJECTED_PATH, json.dumps({"sha256": sha256, "version": version}).encode(), 0o644)
+
+
+def is_rejected(sha256):
+    rejected = _read_json(REJECTED_PATH)
+    return isinstance(rejected, dict) and rejected.get("sha256") == sha256
+
+
+def count_retry():
+    """Record one more consecutive temporary failure and return the count."""
+    data = _read_json(RETRIES_PATH)
+    count = (data.get("count", 0) if isinstance(data, dict) else 0) + 1
+    os.makedirs(STATE_DIR, mode=0o755, exist_ok=True)
+    atomic_write(RETRIES_PATH, json.dumps({"count": count}).encode(), 0o644)
+    return count
+
+
+def reset_retries():
+    _remove(RETRIES_PATH)
 
 
 # --- network ----------------------------------------------------------------
@@ -383,11 +427,13 @@ def verify_service(expected, check_health):
 def rollback(pending):
     previous = pending.get("previous")
     log(f"Rolling back to {previous or 'Legacy'}")
-    # A target that failed once is never accepted later, even if a retry
-    # after a failed rollback would happen to see it running.
+    # A release that failed once is never installed or accepted again (until the
+    # manifest pins a different file or --force is used). Stored outside the
+    # pending marker so it survives the rollback.
     pending["rejected"] = True
     try:
         write_pending(pending)
+        mark_rejected(pending.get("sha256"), pending["target"])
     except OSError as err:
         log(f"Could not mark {pending['target']} as rejected: {err}")
     try:
@@ -410,11 +456,16 @@ def resume_pending(pending):
     log(f"Found interrupted update to {target}, checking it")
     current = read_file(SIDECAR_PATH)
     if os.path.exists(BACKUP_PATH) and current == read_file(BACKUP_PATH):
-        # Interrupted before the replace, or a previous rollback: verify the old one.
-        restart_service()
-        if verify_service(pending.get("previous"),
-                          check_health=bool(pending.get("previous_loopback"))):
+        # Interrupted before the replace, or during a rollback: verify the old one.
+        previous = pending.get("previous")
+        check_health = bool(pending.get("previous_loopback"))
+        if not (service_active() and (not check_health or running_version() == previous)):
+            restart_service()
+        if verify_service(previous, check_health=check_health):
             clear_pending()
+            if pending.get("rejected"):
+                log(f"Interrupted rollback completed, running {previous or 'Legacy'}")
+                return EXIT_FAILED
             log("Previous Sidecar is running, interrupted update discarded")
             return EXIT_OK
         log(f"Previous Sidecar does not run: check {SERVICE} manually")
@@ -423,6 +474,9 @@ def resume_pending(pending):
         # Neither the old nor the new file: replaced outside the updater. Leave it.
         clear_pending()
         log("Sidecar was changed outside the updater, discarding interrupted update")
+        if not service_active():
+            log(f"{SERVICE} is not running: check it manually")
+            return EXIT_ROLLBACK_FAILED
         return EXIT_OK
     if pending.get("rejected"):
         log(f"{target} already failed verification, rolling back")
@@ -454,6 +508,7 @@ def install(data, release, previous, previous_loopback):
     restart_service()
     if verify_service(release["version"], check_health=True):
         clear_pending()
+        _remove(REJECTED_PATH)
         log(f"Sidecar updated from {previous or 'Legacy'} to {release['version']}")
         return EXIT_OK
     log("Update failed verification")
@@ -487,6 +542,14 @@ def run(force=False, check_only=False):
         return EXIT_OK
 
     log(f"Update available: {previous or 'Legacy'} -> {release['version']}")
+    if is_rejected(release["sha256"]):
+        log(f"Release {release['version']} failed verification on this node before "
+            "and is not installed again until the manifest pins a different file "
+            "(--force overrides)")
+        if check_only:
+            return EXIT_OK
+        if not force:
+            return EXIT_FAILED
     if check_only:
         return EXIT_OK
 
@@ -502,7 +565,8 @@ def main(argv=None):
         "--check", action="store_true", help="only report whether an update is available"
     )
     group.add_argument(
-        "--force", action="store_true", help="run even if AUTO_UPDATE is not enabled"
+        "--force", action="store_true",
+        help="run even if AUTO_UPDATE is not enabled, and retry a rejected release"
     )
     args = parser.parse_args(argv)
 
@@ -519,9 +583,23 @@ def main(argv=None):
         try:
             if not args.check:
                 remove_stale_temp_files()
-            return run(force=args.force, check_only=args.check)
+            result = run(force=args.force, check_only=args.check)
+            if not args.check:
+                reset_retries()
+            return result
         except SourceUnavailable as err:
-            log(f"Release source unavailable, will retry next run: {err}")
+            if args.check:
+                log(f"Release source unavailable: {err}")
+                return EXIT_RETRY
+            try:
+                count = count_retry()
+            except OSError:
+                count = 1
+            if count >= RETRY_LIMIT:
+                log(f"Release source unavailable for {count} consecutive runs: {err}. "
+                    "Check network, DNS and proxy settings of pve-sensors-update.service")
+                return EXIT_FAILED
+            log(f"Release source unavailable, will retry next run ({count}/{RETRY_LIMIT}): {err}")
             return EXIT_RETRY
         except (UpdateError, OSError, subprocess.SubprocessError) as err:
             log(f"Update aborted: {err}")

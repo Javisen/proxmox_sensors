@@ -49,7 +49,8 @@ Wenn aktiviert, startet `pve-sensors-update.timer` einmal täglich zu einer zuf�
 - lädt nur über HTTPS aus dem offiziellen Repository, fest auf einen Commit gepinnt, und prüft vor der Installation SHA-256-Prüfsumme und Version der Datei;
 - lässt `sidecar.conf` und die Sicherheitseinstellungen des Dienstes unverändert;
 - startet den Sidecar neu und prüft, dass er die neue Version meldet und 15 Sekunden ohne Neustart läuft. Ist das nicht der Fall, stellt er automatisch die vorherige Version aus `/var/lib/pve-sensors-update/pve-sensors-api.py.bak` wieder her;
-- schließt ein unterbrochenes Update (z. B. durch einen Neustart) beim nächsten Lauf ab oder rollt es zurück.
+- schließt ein unterbrochenes Update (z. B. durch einen Neustart) beim nächsten Lauf ab oder rollt es zurück;
+- installiert ein Release, das auf diesem Node schon einmal fehlgeschlagen ist, nie wieder. Er wartet, bis das Manifest eine andere Datei pinnt. `--force` versucht es trotzdem erneut.
 
 Der API-Dienst aktualisiert sich nie selbst. Das Update läuft im separaten `pve-sensors-update.service`. Um nach einem Update die laufende Version zu prüfen, fragt der Updater `GET /health?compat=1` lokal auf dem Node ab. Das ist die einzige Anfrage, die der Sidecar von einer Loopback-Adresse (`127.0.0.0/8`) annimmt, ohne dass sie in `ALLOWED_IPS` steht. Sie liefert nur Version und Capabilities und liest weder Sensoren noch Festplatten.
 
@@ -57,12 +58,20 @@ Nützliche Befehle:
 
 ```bash
 pve-sensors-update --check   # zeigt, ob ein Update verfügbar ist, ändert nichts
-pve-sensors-update --force   # jetzt aktualisieren, auch wenn automatische Updates deaktiviert sind
+pve-sensors-update --force   # jetzt aktualisieren, auch wenn deaktiviert; versucht auch ein zuvor fehlgeschlagenes Release erneut
 journalctl -u pve-sensors-update.service   # Update-Protokoll
 systemctl list-timers pve-sensors-update.timer   # nächster geplanter Lauf
 ```
 
-Exit-Codes: `0` aktuell, aktualisiert oder ein Nicht-Release-Build unverändert gelassen; `1` Update abgebrochen (z. B. falsche Prüfsumme, gepinnte Datei nicht mehr verfügbar) oder zurückgerollt; `2` Rollback fehlgeschlagen (`pve-sensors.service` manuell prüfen); `3` vorübergehendes Problem, etwa eine nicht erreichbare Release-Quelle oder ein laufender Installer (wird beim nächsten Lauf erneut versucht und nicht als Fehler gewertet).
+Exit-Codes: `0` aktuell, aktualisiert oder ein Nicht-Release-Build unverändert gelassen; `1` Update abgebrochen (z. B. falsche Prüfsumme, gepinnte Datei nicht mehr verfügbar) oder zurückgerollt; `2` Rollback fehlgeschlagen (`pve-sensors.service` manuell prüfen); `3` vorübergehendes Problem, etwa eine nicht erreichbare Release-Quelle oder ein laufender Installer (wird beim nächsten Lauf erneut versucht und nicht als Fehler gewertet). Bleibt die Release-Quelle 7 Läufe in Folge unerreichbar, endet der Lauf mit `1`, damit das Problem in `systemctl --failed` sichtbar wird.
+
+**Proxy:** systemd-Dienste lesen keine Proxy-Einstellungen aus apt oder `/etc/environment`. Erreicht der Node das Internet nur über einen Proxy, trage ihn für den Update-Dienst ein:
+
+```bash
+systemctl edit pve-sensors-update.service
+# [Service]
+# Environment=https_proxy=http://proxy.example:3128
+```
 
 Um automatische Updates später ein- oder auszuschalten, führe den Installer erneut aus. Der Updater selbst wird nur über den Installer aktualisiert.
 

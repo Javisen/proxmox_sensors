@@ -11,6 +11,10 @@ its main commit in a separate commit or PR:
 
   git fetch origin && python3 scripts/sidecar-manifest.py bump origin/main
 
+Once the manifest has a "sidecar" object, change latest_stable only through
+bump: a hand-edited latest_stable that differs from the pinned file makes every
+node download and reject the pinned file until the manifest is fixed.
+
 Works offline on the local git history; run from a full clone.
 """
 
@@ -135,8 +139,13 @@ def check(main_ref):
     if not isinstance(latest, str) or not VERSION_RE.fullmatch(latest):
         raise ManifestError("latest_stable must be a x.y.z version")
 
-    head_version = sidecar_version((ROOT / SIDECAR_REPO_PATH).read_text(encoding="utf-8"))
-    if tuple(map(int, head_version.split("."))) < tuple(map(int, latest.split("."))):
+    try:
+        head_version = sidecar_version((ROOT / SIDECAR_REPO_PATH).read_text(encoding="utf-8"))
+    except ManifestError as err:
+        # A development version on main is fine; it is just never pinned.
+        print(f"Warning: {SIDECAR_REPO_PATH}: {err}, skipping comparison with latest_stable")
+        head_version = None
+    if head_version and tuple(map(int, head_version.split("."))) < tuple(map(int, latest.split("."))):
         raise ManifestError(
             f"{SIDECAR_REPO_PATH} is {head_version}, older than latest_stable {latest}"
         )
