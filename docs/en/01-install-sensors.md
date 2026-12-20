@@ -71,6 +71,46 @@ Only the specified IP addresses will be allowed to access the Hardware Sidecar.
 
 The installer installs `lm-sensors` if it is missing and keeps the existing Sidecar configuration while updating the allowed IP list. SMART still requires `smartmontools` as described above.
 
+### Optional automatic updates
+
+The installer asks whether to enable automatic updates. They are **disabled by default**. Rerunning the installer keeps your previous answer as the default.
+
+When enabled, `pve-sensors-update.timer` runs `/usr/local/sbin/pve-sensors-update` once a day at a random time. The updater:
+
+- installs only the stable version published in the [official release manifest](https://github.com/Javisen/proxmox_sensors/blob/main/scripts/sidecar-versions.json), and never downgrades. A Sidecar whose version it doesn't recognise (e.g. a development build) is left alone;
+- downloads only from the official repository over HTTPS, pinned to a specific commit, and verifies the file's SHA-256 checksum and version before installing it;
+- keeps `sidecar.conf` and the service's security settings unchanged;
+- restarts the Sidecar and checks that it reports the new version and keeps running for 15 seconds without restarting. If it doesn't, the previous version is restored automatically from `/var/lib/pve-sensors-update/pve-sensors-api.py.bak`;
+- finishes or rolls back an update that was interrupted (e.g. by a reboot) on its next run;
+- never installs a release again that failed on this node (remembered by checksum, also after later successful updates). Every daily run then ends with `1` until the manifest pins a different file, so the problem stays visible. `--force` retries it anyway.
+
+The API service never updates itself. The update runs in the separate `pve-sensors-update.service`. To check the running version after an update, the updater queries `GET /health?compat=1` from the node itself. This is the only request the Sidecar accepts from a loopback address (`127.0.0.0/8`) without listing it in `ALLOWED_IPS`. It returns only the version and capabilities and does not read sensors or disks.
+
+Useful commands:
+
+```bash
+pve-sensors-update --check   # report the state, change nothing (exit 0 also when an update is available or pending)
+pve-sensors-update --force   # update now, even if disabled; also retries a release that failed before
+journalctl -u pve-sensors-update.service   # update log
+systemctl list-timers pve-sensors-update.timer   # next scheduled run
+```
+
+Exit codes: `0` up to date, updated, or a non-release build left alone; `1` update aborted (e.g. checksum mismatch, pinned file no longer available) or rolled back; `2` rollback failed (check `pve-sensors.service` manually); `3` temporary problem such as an unreachable release source or an installer run in progress (retried on the next run, not reported as a failure). If the release source stays unreachable for 7 runs in a row, the run ends with `1` so the problem shows up in `systemctl --failed`. `--check` only inspects: its exit `0` means the check worked, not that the Sidecar is up to date. Read its output for that.
+
+The updater keeps its state (backup, rejected releases, an interrupted update) in `/var/lib/pve-sensors-update/`, readable by root only. Rerunning the installer verifies the running Sidecar and then clears a recorded interrupted update.
+
+**Proxy:** systemd services don't read proxy settings from apt or `/etc/environment`. If the node reaches the internet only through a proxy, add it to the update service:
+
+```bash
+systemctl edit pve-sensors-update.service
+# [Service]
+# Environment=https_proxy=http://proxy.example:3128
+```
+
+To turn automatic updates on or off later, rerun the installer. The updater itself is only updated by rerunning the installer.
+
+**Trust model:** the pinned URL and its SHA-256 come from the same manifest on the official `main` branch. They protect against tampered downloads and against installing anything that isn't the published release, but not against a compromised repository. If you don't want to trust future releases automatically, leave automatic updates disabled.
+
 ### Optional SMART scan settings
 
 These settings control the shared basic SMART scan behind `/smart`, `/smart-extended` and the full `/health` report. `/smart-extended` may still make additional per-disk detail requests. Home Assistant only uses `/smart` when **physical disks** is turned off in the integration. With physical disks on (the default), each disk is read on its own through `/smart-disk` and these settings don't change anything.
