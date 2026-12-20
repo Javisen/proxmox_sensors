@@ -41,6 +41,12 @@ if [[ ! -t 0 ]]; then
   exit 1
 fi
 
+config_checksum() {
+  sha256sum "${CONFIG_PATH}" 2>/dev/null | cut -d' ' -f1 || true
+}
+# Defaults below come from this state of sidecar.conf (rechecked under the lock).
+CONFIG_SNAPSHOT="$(config_checksum)"
+
 # Read existing ALLOWED_IPS from sidecar.conf as default (parsed, not sourced)
 DEFAULT_IPS=""
 if [[ -r "${CONFIG_PATH}" ]]; then
@@ -98,9 +104,20 @@ while true; do
   echo "Please answer y or n."
 done
 
-exec 9>"${LOCK_PATH}"
+# The lock is private (0600): a lock file that other users can open could be
+# held by them and block every update and installer run.
+(umask 077 && : >>"${LOCK_PATH}")
+chmod 0600 "${LOCK_PATH}"
+exec 9>>"${LOCK_PATH}"
 if ! flock -w 120 9; then
   echo "Another Sidecar update or installation is still running. Try again later." >&2
+  exit 1
+fi
+
+# The prompts ran without the lock: refuse to apply answers based on a
+# configuration that another installer run changed in the meantime.
+if [[ "$(config_checksum)" != "${CONFIG_SNAPSHOT}" ]]; then
+  echo "${CONFIG_PATH} was changed while you answered the prompts. Run the installer again." >&2
   exit 1
 fi
 
@@ -109,6 +126,37 @@ if ! command -v sensors >/dev/null 2>&1; then
   apt-get update
   DEBIAN_FRONTEND=noninteractive apt-get install -y lm-sensors
 fi
+
+# Download and check both scripts before anything live is changed, so a failed
+# download leaves the existing installation untouched.
+STAGED=()
+cleanup_staged() {
+  local file
+  for file in "${STAGED[@]}"; do rm -f -- "${file}"; done
+}
+trap cleanup_staged EXIT
+
+stage_script() {  # $1 = file name in the repository, $2 = destination
+  local name="$1" dest="$2"
+  STAGED_FILE="$(mktemp "${dest}.XXXXXX")"
+  STAGED+=("${STAGED_FILE}")
+  curl -fsSL --proto '=https' --proto-redir '=https' "${REPO_RAW}/${name}" -o "${STAGED_FILE}"
+  python3 -c 'import ast, pathlib, sys; ast.parse(pathlib.Path(sys.argv[1]).read_text())' "${STAGED_FILE}"
+  if [[ -e "${dest}" ]]; then
+    # Keep permissions and ownership an administrator may have restricted.
+    chmod --reference="${dest}" "${STAGED_FILE}"
+    chown --reference="${dest}" "${STAGED_FILE}"
+  else
+    chmod 0755 "${STAGED_FILE}"
+  fi
+}
+
+echo "Downloading Sidecar and updater..."
+install -d -m 0755 "$(dirname "${UPDATER_PATH}")"
+stage_script pve-sensors-api.py "${SIDECAR_PATH}"
+STAGED_SIDECAR="${STAGED_FILE}"
+stage_script pve-sensors-update.py "${UPDATER_PATH}"
+STAGED_UPDATER="${STAGED_FILE}"
 
 install -d -m 0755 "${CONFIG_DIR}"
 # Set only ALLOWED_IPS and AUTO_UPDATE, keep every other line (e.g. SMART_*).
@@ -125,26 +173,9 @@ path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 PY
 chmod 0644 "${CONFIG_PATH}"
 
-# Download a Python script to a temp file next to DEST, check its syntax,
-# then replace DEST atomically.
-DOWNLOAD_TMP=""
-trap 'if [[ -n "${DOWNLOAD_TMP}" ]]; then rm -f -- "${DOWNLOAD_TMP}"; fi' EXIT
-download_script() {
-  local name="$1" dest="$2"
-  DOWNLOAD_TMP="$(mktemp "${dest}.XXXXXX")"
-  curl -fsSL "${REPO_RAW}/${name}" -o "${DOWNLOAD_TMP}"
-  python3 -c 'import ast, pathlib, sys; ast.parse(pathlib.Path(sys.argv[1]).read_text())' "${DOWNLOAD_TMP}"
-  chmod 0755 "${DOWNLOAD_TMP}"
-  mv -f -- "${DOWNLOAD_TMP}" "${dest}"
-  DOWNLOAD_TMP=""
-}
-
-echo "Downloading Sidecar..."
-download_script pve-sensors-api.py "${SIDECAR_PATH}"
-
-echo "Downloading updater..."
-install -d -m 0755 "$(dirname "${UPDATER_PATH}")"
-download_script pve-sensors-update.py "${UPDATER_PATH}"
+mv -f -- "${STAGED_SIDECAR}" "${SIDECAR_PATH}"
+mv -f -- "${STAGED_UPDATER}" "${UPDATER_PATH}"
+STAGED=()
 
 cat > "${SERVICE_PATH}" <<'EOF'
 [Unit]
@@ -180,6 +211,7 @@ ExecStart=/usr/bin/python3 /usr/local/sbin/pve-sensors-update
 # 3: temporary problem (source unreachable, installer running), retried next run
 SuccessExitStatus=3
 StateDirectory=pve-sensors-update
+StateDirectoryMode=0700
 
 NoNewPrivileges=yes
 PrivateTmp=yes
@@ -214,19 +246,53 @@ else
   systemctl disable --now pve-sensors-update.timer >/dev/null 2>&1 || true
 fi
 
-sleep 1
-if systemctl is-active --quiet pve-sensors.service; then
-  # A fresh install supersedes any interrupted automatic update.
+EXPECTED_VERSION="$(python3 "${SIDECAR_PATH}" --version)"
+
+running_version() {
+  curl -s --noproxy '*' --max-time 3 --max-redirs 0 'http://127.0.0.1:9000/health?compat=1' \
+    | python3 -c 'import json, sys; print(json.load(sys.stdin).get("version", ""))' 2>/dev/null || true
+}
+
+restart_count() {
+  systemctl show -p NRestarts --value pve-sensors.service 2>/dev/null || true
+}
+
+sidecar_healthy() {
+  systemctl is-active --quiet pve-sensors.service && [[ "$(running_version)" == "${EXPECTED_VERSION}" ]]
+}
+
+# The running service must report the installed version and stay up for a
+# short stability window, the same check the updater uses.
+sidecar_verified() {
+  local i restarts
+  for ((i = 0; i < 30; i++)); do
+    if sidecar_healthy; then
+      restarts="$(restart_count)"
+      sleep 10
+      sidecar_healthy && [[ -n "${restarts}" && "$(restart_count)" == "${restarts}" ]]
+      return
+    fi
+    sleep 1
+  done
+  return 1
+}
+
+echo "Verifying the running Sidecar..."
+if sidecar_verified; then
+  # A verified fresh install supersedes any interrupted automatic update.
   rm -f -- "${PENDING_PATH}"
   echo
   echo "Sidecar installed/updated successfully."
   echo "Allowed IP(s): ${ALLOWED_INPUT// /}"
   echo "Listening port: 9000"
-  echo "Sidecar version: $(python3 "${SIDECAR_PATH}" --version)"
+  echo "Sidecar version: ${EXPECTED_VERSION}"
   echo "Automatic updates: ${AUTO_UPDATE}"
 else
   echo
-  echo "Sidecar failed to start."
+  echo "Sidecar did not start or does not report version ${EXPECTED_VERSION}."
+  if [[ -e "${PENDING_PATH}" ]]; then
+    echo "An interrupted automatic update is still recorded in ${PENDING_PATH}."
+  fi
   systemctl --no-pager -l status pve-sensors.service || true
   exit 1
 fi

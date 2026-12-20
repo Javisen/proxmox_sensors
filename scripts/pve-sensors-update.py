@@ -22,6 +22,7 @@ import http.client
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -65,6 +66,11 @@ HTTP_TIMEOUT_SECONDS = 15
 # After this many consecutive temporary failures (one per day with the timer),
 # a persistent problem such as a missing proxy is reported as a failure.
 RETRY_LIMIT = 7
+SYSTEMCTL_TIMEOUT_SECONDS = 60
+# Stopping a service can take up to its TimeoutStopSec (90 s by default).
+RESTART_TIMEOUT_SECONDS = 150
+# Rejected releases kept per node (oldest dropped first).
+REJECTED_KEEP = 50
 
 EXIT_OK = 0
 EXIT_FAILED = 1  # nothing changed, or the update was rolled back
@@ -181,8 +187,11 @@ def update_available(installed, latest):
 # --- files ------------------------------------------------------------------
 
 
-def atomic_write(path, data, mode):
-    """Write DATA to PATH via a synced temp file and rename, never in place."""
+def atomic_write(path, data, mode, owner=None):
+    """Write DATA to PATH via a synced temp file and rename, never in place.
+
+    OWNER is an optional (uid, gid) applied before the rename.
+    """
     directory = os.path.dirname(path)
     fd, tmp_path = tempfile.mkstemp(prefix=TEMP_PREFIX, dir=directory)
     try:
@@ -190,6 +199,8 @@ def atomic_write(path, data, mode):
             tmp_file.write(data)
             tmp_file.flush()
             os.fsync(tmp_file.fileno())
+        if owner is not None:
+            os.chown(tmp_path, *owner)
         os.chmod(tmp_path, mode)
         os.replace(tmp_path, path)
     except BaseException:
@@ -203,6 +214,22 @@ def atomic_write(path, data, mode):
         os.close(dir_fd)
 
 
+def ensure_state_dir():
+    os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
+    os.chmod(STATE_DIR, 0o700)
+
+
+def write_state(path, payload):
+    ensure_state_dir()
+    atomic_write(path, json.dumps(payload).encode(), 0o600)
+
+
+def sidecar_file_attributes():
+    """(mode, (uid, gid)) of the installed Sidecar, kept on update and rollback."""
+    info = os.stat(SIDECAR_PATH)
+    return stat.S_IMODE(info.st_mode), (info.st_uid, info.st_gid)
+
+
 def remove_stale_temp_files():
     """Remove temp files left by a killed run (called under the lock)."""
     for directory in (os.path.dirname(SIDECAR_PATH), STATE_DIR):
@@ -212,6 +239,13 @@ def remove_stale_temp_files():
                 log(f"Removed stale temp file {path}")
             except OSError:
                 pass
+
+
+def _remove(path):
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
 
 
 def read_pending():
@@ -233,58 +267,90 @@ def _broken_marker(reason):
 
 
 def write_pending(pending):
-    atomic_write(PENDING_PATH, json.dumps(pending).encode(), 0o644)
+    write_state(PENDING_PATH, pending)
 
 
 def clear_pending():
     _remove(PENDING_PATH)
 
 
-def _remove(path):
-    try:
-        os.unlink(path)
-    except FileNotFoundError:
-        pass
+# Rejected releases: every SHA-256 that failed verification on this node.
 
 
-def _read_json(path):
+def _read_rejected():
     try:
-        with open(path, "r", encoding="utf-8") as state_file:
-            return json.load(state_file)
+        with open(REJECTED_PATH, "r", encoding="utf-8") as state_file:
+            data = json.load(state_file)
     except FileNotFoundError:
-        return None
-    except (OSError, ValueError):
-        return None
+        return []
+    except (OSError, ValueError) as err:
+        raise UpdateError(f"Unreadable {REJECTED_PATH}: {err}") from err
+    entries = data.get("rejected") if isinstance(data, dict) else None
+    if not isinstance(entries, list):
+        raise UpdateError(f"Invalid content in {REJECTED_PATH}")
+    return [e for e in entries if isinstance(e, dict) and isinstance(e.get("sha256"), str)]
 
 
 def mark_rejected(sha256, version):
-    os.makedirs(STATE_DIR, mode=0o755, exist_ok=True)
-    atomic_write(REJECTED_PATH, json.dumps({"sha256": sha256, "version": version}).encode(), 0o644)
+    entries = [e for e in _read_rejected() if e["sha256"] != sha256]
+    entries.append({"sha256": sha256, "version": version})
+    write_state(REJECTED_PATH, {"rejected": entries[-REJECTED_KEEP:]})
+
+
+def unmark_rejected(sha256):
+    entries = _read_rejected()
+    remaining = [e for e in entries if e["sha256"] != sha256]
+    if len(remaining) == len(entries):
+        return
+    if remaining:
+        write_state(REJECTED_PATH, {"rejected": remaining})
+    else:
+        _remove(REJECTED_PATH)
 
 
 def is_rejected(sha256):
-    rejected = _read_json(REJECTED_PATH)
-    return isinstance(rejected, dict) and rejected.get("sha256") == sha256
+    return any(e["sha256"] == sha256 for e in _read_rejected())
+
+
+# Consecutive runs that ended with a temporary error.
+
+
+class RetryStateError(Exception):
+    pass
 
 
 def count_retry():
     """Record one more consecutive temporary failure and return the count."""
-    data = _read_json(RETRIES_PATH)
-    count = (data.get("count", 0) if isinstance(data, dict) else 0) + 1
-    os.makedirs(STATE_DIR, mode=0o755, exist_ok=True)
-    atomic_write(RETRIES_PATH, json.dumps({"count": count}).encode(), 0o644)
-    return count
+    try:
+        with open(RETRIES_PATH, "r", encoding="utf-8") as state_file:
+            data = json.load(state_file)
+        count = data.get("count") if isinstance(data, dict) else None
+        if type(count) is not int or count < 0:
+            raise RetryStateError(f"invalid content in {RETRIES_PATH}")
+    except FileNotFoundError:
+        count = 0
+    except (OSError, ValueError) as err:
+        raise RetryStateError(f"cannot read {RETRIES_PATH}: {err}") from err
+    try:
+        write_state(RETRIES_PATH, {"count": count + 1})
+    except OSError as err:
+        raise RetryStateError(f"cannot write {RETRIES_PATH}: {err}") from err
+    return count + 1
 
 
 def reset_retries():
-    _remove(RETRIES_PATH)
+    try:
+        _remove(RETRIES_PATH)
+    except OSError as err:
+        raise RetryStateError(f"cannot remove {RETRIES_PATH}: {err}") from err
 
 
 # --- network ----------------------------------------------------------------
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    """Refuse redirects so a download can never leave the pinned URL."""
+    """Refuse redirects: downloads never leave the pinned URL, and the health
+    check only accepts an answer from the health endpoint itself."""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         raise urllib.error.HTTPError(
@@ -293,8 +359,8 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 _OPENER = urllib.request.build_opener(_NoRedirect)
-# Loopback request, never routed through a proxy from the environment.
-_LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+# Loopback request: no proxy from the environment, no redirects.
+_LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect)
 
 
 def fetch(url, max_bytes):
@@ -323,7 +389,8 @@ def load_manifest(raw):
         payload = json.loads(raw)
     except (ValueError, UnicodeError) as err:
         raise UpdateError(f"Invalid manifest JSON: {err}") from err
-    if not isinstance(payload, dict) or payload.get("schema_version") != 1:
+    if not isinstance(payload, dict) or type(payload.get("schema_version")) is not int \
+            or payload["schema_version"] != 1:
         raise UpdateError("Unsupported manifest schema")
     latest = payload.get("latest_stable")
     if not isinstance(latest, str) or not VERSION_RE.fullmatch(latest):
@@ -363,10 +430,17 @@ def verify_download(data, release):
 # --- service ----------------------------------------------------------------
 
 
-def systemctl(*args):
-    return subprocess.run(
-        ["systemctl", *args], check=False, capture_output=True, text=True, timeout=60
-    )
+def systemctl(*args, timeout=SYSTEMCTL_TIMEOUT_SECONDS):
+    """Run systemctl. Never raises: a timeout or exec error is a failed result."""
+    try:
+        return subprocess.run(
+            ["systemctl", *args], check=False, capture_output=True, text=True,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(args, 124, "", f"timed out after {timeout}s")
+    except OSError as err:
+        return subprocess.CompletedProcess(args, 127, "", str(err))
 
 
 def service_active():
@@ -374,20 +448,40 @@ def service_active():
 
 
 def service_restarts():
-    value = systemctl("show", "-p", "NRestarts", "--value", SERVICE).stdout.strip()
-    return int(value) if value.isdigit() else None
+    """NRestarts of the service, or None if it cannot be read."""
+    result = systemctl("show", "-p", "NRestarts", "--value", SERVICE)
+    value = result.stdout.strip()
+    return int(value) if result.returncode == 0 and value.isdigit() else None
 
 
 def restart_service():
+    """Restart the service. Returns False (and logs why) if systemctl fails.
+
+    A timed-out systemctl may leave the restart job running in systemd; the
+    caller's verification decides whether the service ends up healthy.
+    """
     systemctl("reset-failed", SERVICE)
-    systemctl("restart", SERVICE)
+    result = systemctl("restart", SERVICE, timeout=RESTART_TIMEOUT_SECONDS)
+    if result.returncode != 0:
+        log(f"systemctl restart {SERVICE} failed ({result.returncode}): "
+            f"{result.stderr.strip()}")
+        return False
+    return True
 
 
 def running_version():
     try:
         with _LOCAL_OPENER.open(HEALTH_URL, timeout=3) as response:
-            payload = json.loads(response.read(MANIFEST_MAX_BYTES))
-    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError):
+            if response.status != 200:
+                return None
+            body = response.read(MANIFEST_MAX_BYTES + 1)
+    except (urllib.error.URLError, http.client.HTTPException, OSError):
+        return None
+    if len(body) > MANIFEST_MAX_BYTES:
+        return None
+    try:
+        payload = json.loads(body)
+    except ValueError:
         return None
     version = payload.get("version") if isinstance(payload, dict) else None
     return version if isinstance(version, str) else None
@@ -403,7 +497,8 @@ def verify_service(expected, check_health):
     """Wait for the service to come up, then require it to stay up.
 
     With check_health, it must also report EXPECTED on the loopback health
-    check, at start and again after the stability window.
+    check, at start and again after the stability window. An unreadable
+    restart counter fails the verification.
     """
     deadline = time.monotonic() + START_TIMEOUT_SECONDS
     while not _healthy(expected, check_health):
@@ -414,9 +509,13 @@ def verify_service(expected, check_health):
         time.sleep(1)
     restarts = service_restarts()
     time.sleep(STABILITY_SECONDS)
-    if not _healthy(expected, check_health) or service_restarts() != restarts:
+    after = service_restarts()
+    if restarts is None or after is None:
+        log(f"Cannot read NRestarts of {SERVICE}, stability not verifiable")
+        return False
+    if not _healthy(expected, check_health) or after != restarts:
         log(f"Service not stable within {STABILITY_SECONDS}s: active={service_active()}, "
-            f"restarts {restarts} -> {service_restarts()}")
+            f"restarts {restarts} -> {after}")
         return False
     return True
 
@@ -424,29 +523,39 @@ def verify_service(expected, check_health):
 # --- update and rollback -----------------------------------------------------
 
 
+def finish_update(pending, message):
+    clear_pending()
+    unmark_rejected(pending.get("sha256"))
+    log(message)
+    return EXIT_OK
+
+
 def rollback(pending):
+    """Restore the backup. Never raises: any error is a failed rollback (exit 2)
+    and the pending marker stays for the next run."""
     previous = pending.get("previous")
-    log(f"Rolling back to {previous or 'Legacy'}")
-    # A release that failed once is never installed or accepted again (until the
-    # manifest pins a different file or --force is used). Stored outside the
-    # pending marker so it survives the rollback.
-    pending["rejected"] = True
     try:
-        write_pending(pending)
-        mark_rejected(pending.get("sha256"), pending["target"])
-    except OSError as err:
-        log(f"Could not mark {pending['target']} as rejected: {err}")
-    try:
-        atomic_write(SIDECAR_PATH, read_file(BACKUP_PATH), 0o755)
-    except OSError as err:
-        log(f"Rollback failed: {err}. Backup at {BACKUP_PATH}")
-        return EXIT_ROLLBACK_FAILED
-    restart_service()
-    if verify_service(previous, check_health=bool(pending.get("previous_loopback"))):
-        clear_pending()
-        log(f"Rolled back to {previous or 'Legacy'}")
-        return EXIT_FAILED
-    log(f"Rollback failed: check {SERVICE} manually, backup at {BACKUP_PATH}")
+        log(f"Rolling back to {previous or 'Legacy'}")
+        # A release that failed once is not installed or accepted again (until
+        # --force). Stored outside the pending marker so it survives the rollback.
+        pending["rejected"] = True
+        try:
+            write_pending(pending)
+            mark_rejected(pending.get("sha256"), pending["target"])
+        except (OSError, UpdateError) as err:
+            log(f"Could not mark {pending['target']} as rejected: {err}")
+        mode = pending.get("mode", 0o755)
+        owner = pending.get("owner")
+        atomic_write(SIDECAR_PATH, read_file(BACKUP_PATH), mode,
+                     tuple(owner) if owner else None)
+        restart_service()
+        if verify_service(previous, check_health=bool(pending.get("previous_loopback"))):
+            clear_pending()
+            log(f"Rolled back to {previous or 'Legacy'}")
+            return EXIT_FAILED
+        log(f"Rollback failed: check {SERVICE} manually, backup at {BACKUP_PATH}")
+    except Exception as err:  # noqa: BLE001 - any failure here needs a human
+        log(f"Rollback failed: {err}. Check {SERVICE} manually, backup at {BACKUP_PATH}")
     return EXIT_ROLLBACK_FAILED
 
 
@@ -459,7 +568,11 @@ def resume_pending(pending):
         # Interrupted before the replace, or during a rollback: verify the old one.
         previous = pending.get("previous")
         check_health = bool(pending.get("previous_loopback"))
-        if not (service_active() and (not check_health or running_version() == previous)):
+        if pending.get("rejected") or not check_health:
+            # The rejected build may still be running, and without a health check
+            # "active" cannot tell it apart from the restored one: always restart.
+            restart_service()
+        elif not (service_active() and running_version() == previous):
             restart_service()
         if verify_service(previous, check_health=check_health):
             clear_pending()
@@ -481,37 +594,43 @@ def resume_pending(pending):
     if pending.get("rejected"):
         log(f"{target} already failed verification, rolling back")
         return rollback(pending)
-    # Interrupted before or during the restart: the old process may still run.
-    if not (service_active() and running_version() == target):
-        restart_service()
-    if verify_service(target, check_health=True):
-        clear_pending()
-        log(f"Interrupted update to {target} verified")
-        return EXIT_OK
+    try:
+        # Interrupted before or during the restart: the old process may still run.
+        if not (service_active() and running_version() == target):
+            restart_service()
+        if verify_service(target, check_health=True):
+            return finish_update(pending, f"Interrupted update to {target} verified")
+    except Exception as err:  # noqa: BLE001 - fall back to rollback
+        log(f"Verification of {target} failed: {err}")
     return rollback(pending)
 
 
 def install(data, release, previous, previous_loopback):
-    os.makedirs(STATE_DIR, mode=0o755, exist_ok=True)
-    # Backup is not executable and outside PATH.
-    atomic_write(BACKUP_PATH, read_file(SIDECAR_PATH), 0o644)
+    mode, owner = sidecar_file_attributes()
+    ensure_state_dir()
+    # Backup is private and outside PATH.
+    atomic_write(BACKUP_PATH, read_file(SIDECAR_PATH), 0o600)
     pending = {
         "target": release["version"],
         "sha256": release["sha256"],
         "previous": previous,
         "previous_loopback": previous_loopback,
+        "mode": mode,
+        "owner": list(owner),
     }
     write_pending(pending)
-    atomic_write(SIDECAR_PATH, data, 0o755)
+    atomic_write(SIDECAR_PATH, data, mode, owner)
 
-    log(f"Installed Sidecar {release['version']}, restarting {SERVICE}")
-    restart_service()
-    if verify_service(release["version"], check_health=True):
-        clear_pending()
-        _remove(REJECTED_PATH)
-        log(f"Sidecar updated from {previous or 'Legacy'} to {release['version']}")
-        return EXIT_OK
-    log("Update failed verification")
+    # From here on the new file is live: every failure ends in a rollback.
+    try:
+        log(f"Installed Sidecar {release['version']}, restarting {SERVICE}")
+        restarted = restart_service()
+        if restarted and verify_service(release["version"], check_health=True):
+            return finish_update(
+                pending, f"Sidecar updated from {previous or 'Legacy'} to {release['version']}")
+        log("Update failed verification")
+    except Exception as err:  # noqa: BLE001 - fall back to rollback
+        log(f"Update failed: {err}")
     return rollback(pending)
 
 
@@ -558,6 +677,14 @@ def run(force=False, check_only=False):
     return install(data, release, previous, previous_loopback)
 
 
+def open_lock():
+    """Open the lock file privately (0600): a lock that other users can open
+    could be held by them and block every update and installer run."""
+    fd = os.open(LOCK_PATH, os.O_RDWR | os.O_CREAT, 0o600)
+    os.fchmod(fd, 0o600)
+    return os.fdopen(fd, "w")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     group = parser.add_mutually_exclusive_group()
@@ -574,7 +701,7 @@ def main(argv=None):
         log("pve-sensors-update must be run as root")
         return EXIT_FAILED
 
-    with open(LOCK_PATH, "w", encoding="utf-8") as lock_file:
+    with open_lock() as lock_file:
         try:
             fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
@@ -584,17 +711,15 @@ def main(argv=None):
             if not args.check:
                 remove_stale_temp_files()
             result = run(force=args.force, check_only=args.check)
-            if not args.check:
-                reset_retries()
-            return result
         except SourceUnavailable as err:
             if args.check:
                 log(f"Release source unavailable: {err}")
                 return EXIT_RETRY
             try:
                 count = count_retry()
-            except OSError:
-                count = 1
+            except RetryStateError as state_err:
+                log(f"Release source unavailable ({err}) and {state_err}")
+                return EXIT_FAILED
             if count >= RETRY_LIMIT:
                 log(f"Release source unavailable for {count} consecutive runs: {err}. "
                     "Check network, DNS and proxy settings of pve-sensors-update.service")
@@ -603,7 +728,15 @@ def main(argv=None):
             return EXIT_RETRY
         except (UpdateError, OSError, subprocess.SubprocessError) as err:
             log(f"Update aborted: {err}")
-            return EXIT_FAILED
+            result = EXIT_FAILED
+        # Any outcome other than a temporary failure ends a run of retries.
+        if not args.check:
+            try:
+                reset_retries()
+            except RetryStateError as err:
+                log(str(err))
+                return max(result, EXIT_FAILED)
+        return result
 
 
 if __name__ == "__main__":

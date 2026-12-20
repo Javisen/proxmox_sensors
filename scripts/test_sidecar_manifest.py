@@ -128,6 +128,14 @@ class ManifestToolTest(unittest.TestCase):
         self.commit_sidecar('SIDECAR_VERSION = "1.3.0-dev"\n')
         self.assertEqual(self.run_tool("check"), 0)
 
+    def test_malformed_manifests_rejected_cleanly(self):
+        self.set_main(self.commit_sidecar(sidecar("1.2.0")))  # bump fails on the manifest only
+        for content in ("[]", "null", '"text"', '{"schema_version": true, "latest_stable": "1.1.1"}',
+                        '{"schema_version": "1", "latest_stable": "1.1.1"}'):
+            self.tool.MANIFEST_PATH.write_text(content)
+            self.assertEqual(self.run_tool("check"), 1, content)
+            self.assertEqual(self.run_tool("bump", "HEAD"), 1, content)
+
     def test_disallowed_url_rejected(self):
         commit = self.commit_sidecar(sidecar("1.2.0"))
         self.set_main(commit)

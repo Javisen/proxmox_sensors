@@ -16,6 +16,7 @@ import unittest
 import urllib.error
 import urllib.request
 from pathlib import Path
+from unittest import mock
 
 UPDATER = Path(__file__).resolve().parent / "pve-sensors-update.py"
 COMMIT = "a" * 40
@@ -99,8 +100,9 @@ class UpdaterTest(unittest.TestCase):
     def write_conf(self, text):
         Path(self.upd.CONFIG_PATH).write_text(text)
 
-    def put(self, data):
+    def put(self, data, mode=0o755):
         Path(self.upd.SIDECAR_PATH).write_bytes(data)
+        os.chmod(self.upd.SIDECAR_PATH, mode)
 
     def content(self):
         return Path(self.upd.SIDECAR_PATH).read_bytes()
@@ -118,10 +120,17 @@ class UpdaterTest(unittest.TestCase):
         source = self.content().decode()
         version, loopback = self.upd.inspect_source(source)
         mode = self.behaviour.get(version, "ok")
+        if mode == "restart_fails":
+            return False  # systemctl failed; old process keeps running
+        if mode == "restart_reports_failure":
+            # systemctl timed out or failed, but the job completed in systemd
+            self.active, self.reported = True, version
+            return False
         self.active = mode != "dead"
         self.reported = None if mode == "dead" or not loopback else (
             "9.9.9" if mode == "wrong_version" else version)
         self.crash_pending = mode == "crash_later"
+        return True
 
     def on_sleep(self, seconds):
         if self.crash_pending and seconds >= self.upd.STABILITY_SECONDS:
@@ -138,8 +147,8 @@ class UpdaterTest(unittest.TestCase):
                 self.assertEqual(leftovers, [])
 
     def run_main(self, *args):
-        self.upd.os.geteuid = lambda: 0
-        return self.upd.main(list(args))
+        with mock.patch.object(self.upd.os, "geteuid", return_value=0):
+            return self.upd.main(list(args))
 
     # --- enablement and checks ---------------------------------------------
 
@@ -255,7 +264,8 @@ class UpdaterTest(unittest.TestCase):
         self.assertEqual(self.content(), self.new)
         self.assertEqual(os.stat(self.upd.SIDECAR_PATH).st_mode & 0o777, 0o755)
         self.assertEqual(Path(self.upd.BACKUP_PATH).read_bytes(), sidecar("1.2.0"))
-        self.assertEqual(os.stat(self.upd.BACKUP_PATH).st_mode & 0o777, 0o644)
+        self.assertEqual(os.stat(self.upd.BACKUP_PATH).st_mode & 0o777, 0o600)
+        self.assertEqual(os.stat(self.upd.STATE_DIR).st_mode & 0o777, 0o700)
         self.assertFalse(os.path.exists(self.upd.PENDING_PATH))
         self.no_temp_files()
 
@@ -329,10 +339,10 @@ class UpdaterTest(unittest.TestCase):
     def test_interrupted_before_replace_discarded(self):
         original = self.upd.atomic_write
 
-        def fail_on_sidecar(path, data, mode):
+        def fail_on_sidecar(path, data, mode, owner=None):
             if path == self.upd.SIDECAR_PATH:
                 raise KeyboardInterrupt
-            return original(path, data, mode)
+            return original(path, data, mode, owner)
 
         self.upd.atomic_write = fail_on_sidecar
         with self.assertRaises(KeyboardInterrupt):
@@ -361,10 +371,10 @@ class UpdaterTest(unittest.TestCase):
         self.behaviour["1.3.0"] = "dead"
         original = self.upd.atomic_write
 
-        def rollback_write_fails(path, data, mode):
+        def rollback_write_fails(path, data, mode, owner=None):
             if path == self.upd.SIDECAR_PATH and data == sidecar("1.2.0"):
                 raise OSError("disk full")
-            return original(path, data, mode)
+            return original(path, data, mode, owner)
 
         self.upd.atomic_write = rollback_write_fails
         self.assertEqual(self.upd.run(), 2)
@@ -397,7 +407,7 @@ class UpdaterTest(unittest.TestCase):
         self.manifest["sidecar"]["sha256"] = hashlib.sha256(self.new).hexdigest()
         self.assertEqual(self.upd.run(), 0)
         self.assertEqual(self.content(), self.new)
-        self.assertFalse(os.path.exists(self.upd.REJECTED_PATH))
+        self.assertFalse(self.upd.is_rejected(self.manifest["sidecar"]["sha256"]))
 
     def test_force_retries_rejected_release(self):
         self.behaviour["1.3.0"] = "dead"
@@ -443,6 +453,229 @@ class UpdaterTest(unittest.TestCase):
         self.active = False
         self.assertEqual(self.upd.run(), 2)
         self.assertFalse(os.path.exists(self.upd.PENDING_PATH))
+
+    # --- review 4: recovery and failure paths -------------------------------
+
+    def test_interrupted_rollback_to_unverifiable_version_restarts(self):
+        # B1: previous 1.1.1 has no loopback check, rejected build stays active
+        self.put(sidecar("1.1.1", loopback=False))
+        self.behaviour["1.3.0"] = "wrong_version"
+        original = self.upd.restart_service
+        calls = []
+
+        def killed_before_rollback_restart():
+            calls.append(1)
+            if len(calls) == 2:
+                raise KeyboardInterrupt
+            return original()
+
+        self.upd.restart_service = killed_before_rollback_restart
+        with self.assertRaises(KeyboardInterrupt):
+            self.upd.run()
+        self.upd.restart_service = original
+        self.assertEqual(self.reported, "9.9.9")  # broken build still running
+        self.assertEqual(self.content(), sidecar("1.1.1", loopback=False))
+        self.assertEqual(self.upd.run(), 1)
+        self.assertIsNone(self.reported)  # restarted: the 1.1.1 process runs now
+        self.assertEqual(self.restart_calls, 2)
+        self.assertFalse(os.path.exists(self.upd.PENDING_PATH))
+        self.assertEqual(self.upd.run(), 1)  # still rejected, no reinstall
+        self.assertEqual(self.restart_calls, 2)
+
+    def test_restart_failure_after_replace_rolls_back(self):
+        self.behaviour["1.3.0"] = "restart_fails"
+        self.assertEqual(self.upd.run(), 1)
+        self.assert_unchanged()
+
+    def test_failed_restart_command_is_not_accepted(self):
+        # B2: even if the service comes up, a failed systemctl restart fails the update
+        self.behaviour["1.3.0"] = "restart_reports_failure"
+        self.assertEqual(self.upd.run(), 1)
+        self.assert_unchanged()
+
+    def test_exception_during_verification_rolls_back(self):
+        calls = []
+
+        def flaky_running_version():
+            calls.append(1)
+            if self.upd.inspect_source(self.content().decode())[0] == "1.3.0":
+                raise RuntimeError("unexpected")
+            return self.reported
+
+        self.upd.running_version = flaky_running_version
+        self.assertEqual(self.upd.run(), 1)
+        self.assert_unchanged()
+
+    def test_exception_during_rollback_keeps_marker(self):
+        self.behaviour["1.3.0"] = "dead"
+        original_verify = self.upd.verify_service
+        calls = []
+
+        def verify(expected, check_health):
+            calls.append(expected)
+            if len(calls) == 2:  # the rollback's verification
+                raise RuntimeError("systemd gone")
+            return original_verify(expected, check_health)
+
+        self.upd.verify_service = verify
+        self.assertEqual(self.upd.run(), 2)
+        self.assertTrue(os.path.exists(self.upd.PENDING_PATH))
+
+    def test_rollback_restart_failure_reported(self):
+        self.behaviour["1.3.0"] = "dead"
+        self.behaviour["1.2.0"] = "restart_fails"
+        self.assertEqual(self.upd.run(), 2)
+        self.assertTrue(os.path.exists(self.upd.PENDING_PATH))
+
+    def test_unreadable_restart_counter_fails_verification(self):
+        self.upd.service_restarts = lambda: None
+        self.assertEqual(self.upd.run(), 2)  # neither update nor rollback verifiable
+
+    def test_restart_counter_unreadable_once_fails_verification(self):
+        values = iter([3, None])
+        self.upd.service_restarts = lambda: next(values, 3)
+        self.assertEqual(self.upd.run(), 1)
+        self.assert_unchanged()
+
+    def test_earlier_rejected_release_stays_rejected(self):
+        # S1: broken 1.4.0, then working 1.3.0, then 1.4.0 again
+        broken = sidecar("1.4.0")
+        good = sidecar("1.3.0")
+        self.behaviour["1.4.0"] = "dead"
+
+        def offer(data, version):
+            self.new = data
+            self.manifest["latest_stable"] = version
+            self.manifest["sidecar"]["sha256"] = hashlib.sha256(data).hexdigest()
+
+        offer(broken, "1.4.0")
+        self.assertEqual(self.upd.run(), 1)
+        offer(good, "1.3.0")
+        self.assertEqual(self.upd.run(), 0)
+        restarts = self.restart_calls
+        offer(broken, "1.4.0")
+        self.assertEqual(self.upd.run(), 1)
+        self.assertEqual(self.restart_calls, restarts)
+        self.assertEqual(self.content(), good)
+
+    def test_alternating_broken_releases_both_stay_rejected(self):
+        a, b = sidecar("1.4.0"), sidecar("1.4.1")
+        self.behaviour["1.4.0"] = self.behaviour["1.4.1"] = "dead"
+
+        def offer(data, version):
+            self.new = data
+            self.manifest["latest_stable"] = version
+            self.manifest["sidecar"]["sha256"] = hashlib.sha256(data).hexdigest()
+
+        offer(a, "1.4.0")
+        self.assertEqual(self.upd.run(), 1)
+        offer(b, "1.4.1")
+        self.assertEqual(self.upd.run(), 1)
+        restarts = self.restart_calls
+        offer(a, "1.4.0")
+        self.assertEqual(self.upd.run(), 1)
+        self.assertEqual(self.restart_calls, restarts)
+
+    def test_resumed_forced_retry_clears_its_rejection(self):
+        # N1
+        self.behaviour["1.3.0"] = "dead"
+        self.assertEqual(self.upd.run(), 1)
+        self.behaviour["1.3.0"] = "ok"
+        original = self.upd.restart_service
+
+        def killed():
+            raise KeyboardInterrupt
+
+        self.upd.restart_service = killed
+        with self.assertRaises(KeyboardInterrupt):
+            self.upd.run(force=True)
+        self.upd.restart_service = original
+        self.assertEqual(self.upd.run(), 0)
+        self.assertFalse(self.upd.is_rejected(self.manifest["sidecar"]["sha256"]))
+
+    def test_restrictive_permissions_preserved(self):
+        # S7
+        self.put(sidecar("1.2.0"), mode=0o700)
+        self.assertEqual(self.upd.run(), 0)
+        self.assertEqual(os.stat(self.upd.SIDECAR_PATH).st_mode & 0o777, 0o700)
+        self.assertEqual(os.stat(self.upd.BACKUP_PATH).st_mode & 0o777, 0o600)
+
+    def test_restrictive_permissions_preserved_on_rollback(self):
+        self.put(sidecar("1.2.0"), mode=0o750)
+        self.behaviour["1.3.0"] = "dead"
+        self.assertEqual(self.upd.run(), 1)
+        self.assertEqual(os.stat(self.upd.SIDECAR_PATH).st_mode & 0o777, 0o750)
+
+    def test_state_files_private(self):
+        self.behaviour["1.3.0"] = "dead"
+        self.upd.run()
+        for path in (self.upd.REJECTED_PATH, self.upd.BACKUP_PATH):
+            self.assertEqual(os.stat(path).st_mode & 0o777, 0o600, path)
+        self.assertEqual(os.stat(self.upd.STATE_DIR).st_mode & 0o777, 0o700)
+
+    def test_lock_file_private(self):
+        # S3: also corrects an existing, too open lock file
+        Path(self.upd.LOCK_PATH).write_text("")
+        os.chmod(self.upd.LOCK_PATH, 0o644)
+        self.run_main("--check")
+        self.assertEqual(os.stat(self.upd.LOCK_PATH).st_mode & 0o777, 0o600)
+
+    def test_retry_state_write_failure_is_a_failure(self):
+        # S2
+        self.unreachable = True
+        os.makedirs(self.upd.STATE_DIR, exist_ok=True)
+        os.makedirs(self.upd.RETRIES_PATH)  # cannot be read or replaced as a file
+        self.assertEqual(self.run_main(), 1)
+
+    def test_retry_state_not_writable_is_a_failure(self):
+        self.unreachable = True
+        original = self.upd.write_state
+
+        def no_space(path, payload):
+            if path == self.upd.RETRIES_PATH:
+                raise OSError(28, "No space left on device")
+            return original(path, payload)
+
+        self.upd.write_state = no_space
+        self.assertEqual(self.run_main(), 1)
+
+    def test_invalid_retry_state_is_a_failure(self):
+        self.unreachable = True
+        os.makedirs(self.upd.STATE_DIR, exist_ok=True)
+        for content in ('{"count": -1}', '{"count": true}', "[1]", "nonsense"):
+            Path(self.upd.RETRIES_PATH).write_text(content)
+            self.assertEqual(self.run_main(), 1, content)
+
+    def test_permanent_error_resets_retry_count(self):
+        self.unreachable = True
+        for _ in range(self.upd.RETRY_LIMIT - 1):
+            self.assertEqual(self.run_main(), 3)
+        self.unreachable = False
+        self.new += b"# tampered\n"
+        self.assertEqual(self.run_main(), 1)  # SHA-256 mismatch
+        self.unreachable = True
+        self.assertEqual(self.run_main(), 3)  # counting starts again
+
+    def test_systemctl_timeout_is_a_failed_result(self):
+        upd = load_updater()
+        with mock.patch.object(upd.subprocess, "run",
+                               side_effect=upd.subprocess.TimeoutExpired("systemctl", 1)):
+            self.assertEqual(upd.systemctl("restart", "x").returncode, 124)
+            self.assertFalse(upd.restart_service())
+            self.assertFalse(upd.service_active())
+            self.assertIsNone(upd.service_restarts())
+
+    def test_systemctl_nonzero_restart_is_reported(self):
+        upd = load_updater()
+        failed = upd.subprocess.CompletedProcess([], 1, "", "Job failed")
+        with mock.patch.object(upd.subprocess, "run", return_value=failed):
+            self.assertFalse(upd.restart_service())
+
+    def test_manifest_schema_version_must_be_integer(self):
+        # N3
+        self.manifest["schema_version"] = True
+        with self.assertRaisesRegex(self.upd.UpdateError, "schema"):
+            self.upd.run()
 
     def test_broken_marker_explains_what_to_do(self):
         os.makedirs(self.upd.STATE_DIR, exist_ok=True)
@@ -497,8 +730,8 @@ class UpdaterTest(unittest.TestCase):
         self.assertFalse(os.path.exists(stale))
 
     def test_requires_root(self):
-        self.upd.os.geteuid = lambda: 1000
-        self.assertEqual(self.upd.main([]), 1)
+        with mock.patch.object(self.upd.os, "geteuid", return_value=1000):
+            self.assertEqual(self.upd.main([]), 1)
 
 
 class FetchTest(unittest.TestCase):
@@ -564,10 +797,21 @@ class RunningVersionTest(unittest.TestCase):
         self.body = b'{"version": "1.2.0", "capabilities": []}'
         test = self
 
+        self.status = 200
+        self.requests = []
+
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
+                test.requests.append(self.path)
                 test.path = self.path
-                self.send_response(200)
+                if self.path != "/health?compat=1":
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(b'{"version": "1.3.0"}')
+                    return
+                self.send_response(test.status)
+                if 300 <= test.status < 400:
+                    self.send_header("Location", "/other")
                 self.end_headers()
                 self.wfile.write(test.body)
 
@@ -598,6 +842,23 @@ class RunningVersionTest(unittest.TestCase):
                     os.environ.pop(k, None)
                 else:
                     os.environ[k] = v
+
+    def test_redirect_not_followed(self):
+        # B3: a redirect to another endpoint must not count as a health answer
+        for status in (301, 302, 307, 308):
+            self.status = status
+            self.requests.clear()
+            self.assertIsNone(self.upd.running_version(), status)
+            self.assertEqual(self.requests, ["/health?compat=1"])
+
+    def test_non_200_answer_rejected(self):
+        for status in (203, 404, 500):
+            self.status = status
+            self.assertIsNone(self.upd.running_version(), status)
+
+    def test_valid_json_followed_by_excess_data_rejected(self):
+        self.body = b'{"version": "1.2.0"}' + b" " * 5000
+        self.assertIsNone(self.upd.running_version())
 
     def test_invalid_or_oversized_answer(self):
         self.body = b"not json"
@@ -642,6 +903,33 @@ class LoopbackExceptionTest(unittest.TestCase):
             ("HEAD", "/health?compat=1"),
         ):
             self.assertFalse(self.allowed("127.0.0.1", command, path), (command, path))
+
+    def test_compat_request_never_touches_hardware(self):
+        import http.server
+        import threading
+
+        def forbidden(*args, **kwargs):
+            raise AssertionError("hardware access during compat health check")
+
+        for name in ("_check_sensors", "_check_smartctl", "_get_disk_health_summary",
+                     "_handle_sensors", "_handle_smart", "_handle_smart_extended"):
+            if hasattr(self.api.Handler, name):
+                setattr(self.api.Handler, name, forbidden)
+        self.api.subprocess.run = forbidden
+        self.api.ALLOWED_IPS = frozenset()
+        self.api.Handler.log_message = lambda *args: None
+        server = http.server.HTTPServer(("127.0.0.1", 0), self.api.Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        base = f"http://127.0.0.1:{server.server_port}"
+        with opener.open(base + "/health?compat=1", timeout=5) as response:
+            payload = json.loads(response.read())
+        self.assertEqual(payload["version"], self.api.SIDECAR_VERSION)
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            opener.open(base + "/health", timeout=5)
+        self.assertEqual(ctx.exception.code, 403)
 
     def test_other_clients_refused(self):
         for address in ("10.0.0.2", "192.0.2.1", "0.0.0.0", "not-an-ip"):

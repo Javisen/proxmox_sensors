@@ -16,6 +16,10 @@ bump: a hand-edited latest_stable that differs from the pinned file makes every
 node download and reject the pinned file until the manifest is fixed.
 
 Works offline on the local git history; run from a full clone.
+
+"origin/main" is whatever the clone calls origin: in a fork it is the fork's
+main. The authoritative check is the CI run on the upstream repository
+(pull requests into it and pushes to its main).
 """
 
 import argparse
@@ -109,9 +113,16 @@ def sidecar_at(commit):
 
 def load_manifest():
     try:
-        return json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+        manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
     except (OSError, ValueError) as err:
         raise ManifestError(f"Cannot read {MANIFEST_PATH}: {err}") from err
+    if not isinstance(manifest, dict):
+        raise ManifestError(f"{MANIFEST_PATH} must contain a JSON object")
+    version = manifest.get("schema_version")
+    # bool is a subclass of int: reject `true` explicitly
+    if type(version) is not int or version != 1:
+        raise ManifestError("schema_version must be the integer 1")
+    return manifest
 
 
 def bump(commit, main_ref):
@@ -133,8 +144,6 @@ def bump(commit, main_ref):
 
 def check(main_ref):
     manifest = load_manifest()
-    if manifest.get("schema_version") != 1:
-        raise ManifestError("schema_version must be 1")
     latest = manifest.get("latest_stable")
     if not isinstance(latest, str) or not VERSION_RE.fullmatch(latest):
         raise ManifestError("latest_stable must be a x.y.z version")
