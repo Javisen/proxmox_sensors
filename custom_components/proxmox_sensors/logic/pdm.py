@@ -108,7 +108,10 @@ def validate_pdm_resource_groups(value) -> list[dict]:
         if not isinstance(group, dict):
             raise ValueError("Invalid PDM resources/list group")
         remote = group.get("remote")
+        # An unreachable remote comes back with an "error" and no "resources".
         resources = group.get("resources")
+        if resources is None:
+            resources = []
         if not isinstance(remote, str) or not remote or not isinstance(resources, list):
             raise ValueError("Invalid PDM resources/list group fields")
         if remote in seen or any(not isinstance(resource, dict) for resource in resources):
