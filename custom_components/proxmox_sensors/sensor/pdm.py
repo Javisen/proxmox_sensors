@@ -448,7 +448,11 @@ class PDMRemoteOverviewSensor(PDMRemoteBaseSensor):
     @property
     def available(self):
         sections = (self.coordinator.data or {}).get("pdm_sections_available", {})
-        return super().available and sections.get("resources") is True
+        return (
+            super().available
+            and sections.get("resources") is True
+            and not self._remote().get("resources_error")
+        )
 
     @property
     def extra_state_attributes(self):

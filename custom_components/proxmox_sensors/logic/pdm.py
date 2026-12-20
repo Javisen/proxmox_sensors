@@ -110,14 +110,20 @@ def validate_pdm_resource_groups(value) -> list[dict]:
         remote = group.get("remote")
         # An unreachable remote comes back with an "error" and no "resources".
         resources = group.get("resources")
-        if resources is None:
+        error = group.get("error")
+        if not isinstance(error, str) or not error:
+            error = None
+        if resources is None and error:
             resources = []
         if not isinstance(remote, str) or not remote or not isinstance(resources, list):
             raise ValueError("Invalid PDM resources/list group fields")
         if remote in seen or any(not isinstance(resource, dict) for resource in resources):
             raise ValueError("Ambiguous PDM resources/list response")
         seen.add(remote)
-        result.append({"remote": remote, "resources": resources})
+        item = {"remote": remote, "resources": resources}
+        if error:
+            item["error"] = error
+        result.append(item)
     return result
 
 
@@ -384,6 +390,7 @@ def build_pdm_remotes(
     subscriptions = validate_pdm_subscriptions(subscriptions)
     status_by_remote = {item["name"]: item for item in status["remote-list"]}
     resources_by_remote = {item["remote"]: item["resources"] for item in resource_groups}
+    errors_by_remote = {item["remote"]: item.get("error") for item in resource_groups}
     subscriptions_by_remote = {item["remote"]: item.get("state") for item in subscriptions}
     result = {}
     for item in inventory:
@@ -398,5 +405,6 @@ def build_pdm_remotes(
             "subscription": subscriptions_by_remote.get(remote_id),
             "inventory": remote_inventory,
             "capacity": capacity,
+            "resources_error": errors_by_remote.get(remote_id),
         }
     return result
