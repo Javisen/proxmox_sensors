@@ -64,6 +64,19 @@
           "recover_cluster_scope": "Recuperar asociación de PVE existentes"
         }
       },
+      "sidecar_control": {
+        "title": "Emparejar actualizaciones del Sidecar",
+        "description": "Pega la cadena de un solo uso que muestra el instalador del control Sidecar. Se comprueban el certificado HTTPS y la identidad del nodo antes de emparejar.",
+        "data": {"enrollment": "Cadena de emparejamiento de un solo uso"}
+      },
+      "cluster_association": {
+        "title": "Asociación de CLUSTER",
+        "description": "Crea una asociación nueva o recupera una usada por PVE sin CLUSTER asociado. La pertenencia nunca se deduce del nombre ni del host.",
+        "menu_options": {
+          "new_cluster_association": "Crear asociación nueva",
+          "recover_cluster_scope": "Recuperar asociación de PVE existentes"
+        }
+      },
       "recover_cluster_scope": {
         "title": "PVE sin CLUSTER asociado",
         "description": "Elige el grupo de PVE que pertenece a este CLUSTER físico. Puede aparecer un PVE Independent; comprueba todos los miembros antes de continuar.",
@@ -110,6 +123,8 @@
       }
     },
     "error": {
+      "invalid_enrollment": "Introduce la cadena completa de emparejamiento del Sidecar.",
+      "sidecar_pair_failed": "No se pudo verificar o emparejar el control Sidecar. Comprueba certificado, dirección y código; genera otro código localmente si hace falta.",
       "recovery_unavailable": "El grupo de PVE cambió o su identidad entra en conflicto con el Registry. Elige de nuevo; no se creó ningún CLUSTER.",
       "cluster_unavailable": "El clúster seleccionado ya no está disponible para incorporarse. Vuelve atrás o selecciona otro.",
       "invalid_host": "Introduce un hostname o una dirección IP válidos, sin protocolo, ruta ni puerto.",
@@ -120,6 +135,8 @@
       "unknown": "Error inesperado. Revisa los logs de Home Assistant."
     },
     "abort": {
+      "invalid_enrollment": "La cadena de emparejamiento del Sidecar no es válida.",
+      "sidecar_use_node_options": "Empareja el actualizador del Sidecar desde Opciones de la entrada existente del nodo PVE o del clúster.",
       "scope_unavailable": "No se pudo generar una asociación CLUSTER libre. Inténtalo de nuevo.",
       "no_nodes_visible": "No visible nodes were found. Check the account permissions and cluster configuration.",
       "already_configured": "Este nodo ya está configurado.",
@@ -129,6 +146,12 @@
   },
   "options": {
     "error": {
+      "invalid_enrollment": "Introduce la cadena completa de emparejamiento del Sidecar.",
+      "sidecar_already_paired": "Este Sidecar ya está emparejado. Se ha conservado su entidad de actualización.",
+      "sidecar_identity_changed": "El emparejamiento pertenece a otro Sidecar físico. Se ha conservado la identidad de la entidad existente.",
+      "sidecar_pair_failed": "No se pudo verificar o emparejar el control Sidecar. Genera otro código localmente si hace falta.",
+      "sidecar_node_unavailable": "El dispositivo del nodo PVE seleccionado no está disponible o es ambiguo. Carga ese nodo e inténtalo de nuevo.",
+      "sidecar_registry_conflict": "El dispositivo de actualización del Sidecar tiene datos de Registry que impiden moverlo con seguridad. No se ha cambiado el emparejamiento ni ningún dispositivo.",
       "guest_discovery_unavailable": "Guest discovery is unavailable. Guest selections will be preserved.",
       "guest_selection_changed": "Guest selections changed in another Options flow. Reopen Options and try again.",
       "guest_inventory_changed": "The guest inventory changed. Reopen Options and try again.",
@@ -140,7 +163,8 @@
       "target_scope_invalid": "The selected CLUSTER entry has an invalid cluster scope.",
       "target_scope_conflict": "The selected CLUSTER entry belongs to a different explicit scope.",
       "scope_already_associated": "Another CLUSTER entry is already associated with this scope.",
-      "association_target_not_available": "The selected CLUSTER entry is no longer available."
+      "association_target_not_available": "The selected CLUSTER entry is no longer available.",
+      "cluster_association_unavailable": "No hay ninguna entrada CLUSTER con un ámbito explícito compatible. Vincular un nodo que ya tiene otro ámbito requiere una migración de identidad independiente."
     },
     "abort": {
       "pbs_no_options": "Este servidor PBS no tiene opciones configurables.",
@@ -148,9 +172,40 @@
       "entry_not_loaded": "La integración aún no se ha cargado, inténtalo de nuevo."
     },
     "step": {
+      "pair_sidecar": {
+        "title": "Emparejar actualizador del Sidecar",
+        "description": "Pega la cadena de un solo uso que muestra el instalador del Sidecar en el nodo Proxmox. Home Assistant no necesita acceso SSH.",
+        "data": {"enrollment": "Cadena de emparejamiento de un solo uso", "sidecar_node_entry_id": "Nodo PVE"}
+      },
+      "sidecar_control_options": {
+        "title": "Control de actualizaciones del Sidecar",
+        "description": "Para renovar el certificado o las credenciales, genera una nueva cadena de un solo uso en este mismo Sidecar y pégala aquí. La identidad debe permanecer igual.",
+        "data": {"enrollment": "Nueva cadena de emparejamiento de un solo uso"}
+      },
+      "sidecar_node": {
+        "title": "Nodo del Sidecar",
+        "description": "Selecciona el dispositivo existente del nodo PVE para este Sidecar. Se conservan la entidad de actualización y las credenciales de emparejamiento.",
+        "data": {"sidecar_node_entry_id": "Nodo PVE"}
+      },
+      "manage_sidecar": {
+        "title": "Gestionar actualizador del Sidecar",
+        "description": "Traslada el emparejamiento existente a este nodo PVE. Se conserva la entidad de actualización y su identidad, y se elimina la entrada Sidecar Update independiente.",
+        "data": {"sidecar_entry_id": "Sidecar emparejado"}
+      },
+      "renew_sidecar": {
+        "title": "Renovar emparejamiento del Sidecar",
+        "description": "Introduce una nueva cadena temporal del mismo Sidecar físico. Se conserva la entidad de actualización existente.",
+        "data": {"enrollment": "Nueva cadena temporal de emparejamiento"}
+      },
+      "associate_cluster": {
+        "title": "Vincular al clúster",
+        "description": "Vincula el ámbito de clúster existente de este nodo PVE a una entrada CLUSTER compatible. Se conservan las identidades del nodo y sus entidades.",
+        "data": {"cluster_association_action": "Entrada CLUSTER"}
+      },
       "init": {
         "title": "Proxmox Extended Sensors — Opciones",
         "description": "Configura las opciones de monitorización y gestión para esta integración.",
+        "menu_options": {"settings": "Opciones de monitorización", "pair_sidecar": "Emparejar actualizador del Sidecar", "manage_sidecar": "Gestionar actualizador del Sidecar", "associate_cluster": "Vincular al clúster", "sidecar_node": "Asignar a nodo PVE", "sidecar_control_options": "Renovar emparejamiento del Sidecar"},
         "data": {
           "vms": "Seleccionar Máquinas Virtuales (VM)",
           "cts": "Seleccionar Contenedores (LXC)",
@@ -746,9 +801,10 @@
     "switch": {
       "smart_disk_monitoring": {"name": "Monitorización SMART"},
       "smart_disk_standby": {"name": "Proteger reposo del HDD"}
-    }
+    },
+    "update": {"sidecar_control": {"name": "Actualización del Sidecar", "state_attributes": {"update_status": {"name": "Estado de actualización"}}}}
   },
-  "selector": {"platform_type": {"options": {"pve": "Proxmox VE", "pbs": "Proxmox Backup Server", "cluster": "Clúster Proxmox", "pdm": "Proxmox Datacenter Manager"}}, "cluster_scope_action": {"options": {"keep": "Mantener asociado al clúster", "independent": "Independiente — sin migración de entidades VM/LXC entre nodos"}}},
+  "selector": {"platform_type": {"options": {"pve": "Proxmox VE", "pbs": "Proxmox Backup Server", "cluster": "Clúster Proxmox", "pdm": "Proxmox Datacenter Manager", "sidecar": "Control de actualizaciones del Sidecar"}}, "cluster_scope_action": {"options": {"keep": "Mantener asociado al clúster", "independent": "Independiente — sin migración de entidades VM/LXC entre nodos"}}},
   "issues": {
     "sidecar_incompatible": {"title": "Es necesario actualizar el sidecar en {node}", "description": "El sidecar de {node} carece de la versión o capacidad SMART por disco que requiere esta instalación. Actualízalo siguiendo la guía oficial de instalación; el aviso desaparecerá cuando se confirme la compatibilidad."}
   },

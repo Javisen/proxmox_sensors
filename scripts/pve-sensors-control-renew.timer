@@ -1,0 +1,11 @@
+[Unit]
+Description=Check Proxmox Sensors Sidecar control certificate
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=1h
+Persistent=true
+Unit=pve-sensors-control-renew.service
+
+[Install]
+WantedBy=timers.target

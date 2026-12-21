@@ -69,6 +69,11 @@
           "verify_ssl": "Verify SSL Certificate"
         }
       },
+      "sidecar_control": {
+        "title": "Sidecar update enrollment",
+        "description": "Paste the one-time enrollment string printed by the Sidecar control installer. Its HTTPS certificate and node identity are verified before pairing.",
+        "data": {"enrollment": "One-time enrollment string"}
+      },
       "recover_cluster_scope": {
         "title": "PVE entries without an associated CLUSTER",
         "description": "Choose the group of PVE entries that belongs to this physical CLUSTER. A PVE configured as Independent may appear here; verify every member before continuing.",
@@ -115,6 +120,8 @@
       }
     },
     "error": {
+      "invalid_enrollment": "Enter the complete Sidecar enrollment string.",
+      "sidecar_pair_failed": "Could not verify or pair the Sidecar control service. Check the certificate, address and code; generate a new code locally if needed.",
       "recovery_unavailable": "The selected PVE group changed or its identity conflicts with the Registry. Choose again; no CLUSTER was created.",
       "cluster_unavailable": "The selected cluster is no longer available for joining. Go back or select another cluster.",
       "invalid_host": "Enter a valid hostname or IP address without a protocol, path, or port.",
@@ -125,6 +132,8 @@
       "unknown": "Unexpected error. Check Home Assistant logs."
     },
     "abort": {
+      "invalid_enrollment": "The Sidecar enrollment string is invalid.",
+      "sidecar_use_node_options": "Pair the Sidecar updater from Options of the existing PVE node or CLUSTER entry.",
       "scope_unavailable": "Could not generate an unused CLUSTER association. Try again.",
       "already_configured": "This node is already configured.",
       "no_data": "No cluster data received. Check your configuration.",
@@ -134,6 +143,12 @@
   },
   "options": {
     "error": {
+      "invalid_enrollment": "Enter the complete Sidecar enrollment string.",
+      "sidecar_already_paired": "This Sidecar is already paired. Its existing update entity was preserved.",
+      "sidecar_identity_changed": "The enrollment belongs to a different physical Sidecar. The existing entity identity was preserved.",
+      "sidecar_pair_failed": "Could not verify or pair the Sidecar control service. Generate a new code locally if needed.",
+      "sidecar_node_unavailable": "The selected PVE node device is unavailable or ambiguous. Load that node first and try again.",
+      "sidecar_registry_conflict": "The existing Sidecar update device has Registry data that cannot be moved safely. No pairing or device was changed.",
       "guest_discovery_unavailable": "Guest discovery is unavailable. Guest selections will be preserved.",
       "guest_selection_changed": "Guest selections changed in another Options flow. Reopen Options and try again.",
       "guest_inventory_changed": "The guest inventory changed. Reopen Options and try again.",
@@ -145,7 +160,8 @@
       "target_scope_invalid": "The selected CLUSTER entry has an invalid cluster scope.",
       "target_scope_conflict": "The selected CLUSTER entry belongs to a different explicit scope.",
       "scope_already_associated": "Another CLUSTER entry is already associated with this scope.",
-      "association_target_not_available": "The selected CLUSTER entry is no longer available."
+      "association_target_not_available": "The selected CLUSTER entry is no longer available.",
+      "cluster_association_unavailable": "No CLUSTER entry with a compatible explicit scope is available. Joining a node that already has another scope requires a separate identity migration."
     },
     "abort": {
       "pbs_no_options": "This PBS server has no configurable options.",
@@ -153,9 +169,40 @@
       "entry_not_loaded": "Integration not loaded yet, please try again."
     },
     "step": {
+      "pair_sidecar": {
+        "title": "Pair Sidecar updater",
+        "description": "Paste the one-time enrollment string shown by the Sidecar installer on the Proxmox node. No SSH access from Home Assistant is needed.",
+        "data": {"enrollment": "One-time enrollment string", "sidecar_node_entry_id": "PVE node"}
+      },
+      "sidecar_control_options": {
+        "title": "Sidecar update control",
+        "description": "To renew the certificate or credentials, generate a one-time enrollment string locally on this same Sidecar and paste it here. Its identity must remain the same.",
+        "data": {"enrollment": "New one-time enrollment string"}
+      },
+      "sidecar_node": {
+        "title": "Sidecar node",
+        "description": "Select the existing PVE node device for this paired Sidecar. The update entity and pairing credentials are preserved.",
+        "data": {"sidecar_node_entry_id": "PVE node"}
+      },
+      "manage_sidecar": {
+        "title": "Manage Sidecar updater",
+        "description": "Move this existing pairing into the PVE node. The update entity and its identity are preserved; the separate Sidecar Update entry is removed.",
+        "data": {"sidecar_entry_id": "Paired Sidecar"}
+      },
+      "renew_sidecar": {
+        "title": "Renew Sidecar pairing",
+        "description": "Paste a new one-time enrollment string from the same physical Sidecar. The existing update entity is preserved.",
+        "data": {"enrollment": "New one-time enrollment string"}
+      },
+      "associate_cluster": {
+        "title": "Associate cluster",
+        "description": "Connect this PVE node's existing cluster scope to an eligible CLUSTER entry. Existing node and entity identities are preserved.",
+        "data": {"cluster_association_action": "CLUSTER entry"}
+      },
       "init": {
         "title": "Proxmox Extended Sensors — Options",
         "description": "Configure monitoring and management options for this integration.",
+        "menu_options": {"settings": "Monitoring options", "pair_sidecar": "Pair Sidecar updater", "manage_sidecar": "Manage Sidecar updater", "associate_cluster": "Associate cluster", "sidecar_node": "Assign to PVE node", "sidecar_control_options": "Renew Sidecar pairing"},
         "data": {
           "vms": "Select Virtual Machines (VM)",
           "cts": "Select Containers (LXC)",
@@ -767,7 +814,8 @@
     "switch": {
       "smart_disk_monitoring": {"name": "SMART monitoring"},
       "smart_disk_standby": {"name": "Protect HDD standby"}
-    }
+    },
+    "update": {"sidecar_control": {"name": "Sidecar update", "state_attributes": {"update_status": {"name": "Update status"}}}}
   },
   "selector": {
     "platform_type": {
@@ -775,7 +823,8 @@
         "pve": "Proxmox VE",
         "pbs": "Proxmox Backup Server",
         "cluster": "Proxmox Cluster",
-        "pdm": "Proxmox Datacenter Manager"
+        "pdm": "Proxmox Datacenter Manager",
+        "sidecar": "Sidecar update control"
       }
     },
     "cluster_scope_action": {

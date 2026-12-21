@@ -184,6 +184,9 @@ async def _migrate_guest_ids_to_cluster_scope(
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
+    if entry.data.get(CONF_PLATFORM_TYPE) == "SIDECAR":
+        return await _async_setup_sidecar_control_entry(hass, entry)
+
     if entry.data.get(CONF_PLATFORM_TYPE) == "PDM":
         return await _async_setup_pdm_entry(hass, entry)
 
@@ -308,7 +311,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     register_services(hass, entry)
 
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    platforms = PLATFORMS + ([Platform.UPDATE] if data.get(CONF_PLATFORM_TYPE) == "PVE" else [])
+    await hass.config_entries.async_forward_entry_setups(entry, platforms)
     hass.data[DOMAIN][entry.entry_id]["services_ready"] = True
 
     return True
@@ -317,7 +321,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 async def async_remove_config_entry_device(
     hass: HomeAssistant, config_entry: ConfigEntry, device_entry: dr.DeviceEntry
 ) -> bool:
-    if config_entry.data.get(CONF_PLATFORM_TYPE) == "PDM":
+    if config_entry.data.get(CONF_PLATFORM_TYPE) in ("PDM", "SIDECAR"):
         return True
     return can_remove_pve_device(hass, config_entry, device_entry)
 
@@ -359,6 +363,44 @@ async def _async_setup_pdm_entry(hass: HomeAssistant, entry: ConfigEntry) -> boo
         "features": data.get("features", {}),
     }
     await hass.config_entries.async_forward_entry_setups(entry, [Platform.SENSOR])
+    return True
+
+
+async def _async_setup_sidecar_control_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    from .sidecar_control import SidecarControlClient, sidecar_node_device
+    from .sidecar_owner import control_identity_owner
+    from .sidecar_releases import SidecarReleaseFeed
+
+    data = entry.data
+    if data.get("sidecar_node_entry_id") and sidecar_node_device(hass, data["sidecar_node_entry_id"]) is None:
+        raise ConfigEntryNotReady("Paired PVE node device is unavailable")
+    try:
+        owner = control_identity_owner(hass, data.get("sidecar_control_id"))
+    except ValueError as err:
+        raise ConfigEntryError("Duplicate physical Sidecar control identity") from err
+    if owner is None or owner.entry_id != entry.entry_id:
+        raise ConfigEntryError("Duplicate physical Sidecar control identity")
+    client = SidecarControlClient(
+        hass, data[CONF_HOST], data["sidecar_control_fingerprint"],
+        data["sidecar_control_secret"],
+        port=data.get("sidecar_control_port", 9443),
+        ca_pem=data.get("sidecar_control_ca_pem"),
+    )
+    try:
+        info = await client.async_info()
+        if info.get("id") != data["sidecar_control_id"] or info.get("protocol") != 1:
+            raise ConfigEntryError("Sidecar control identity changed")
+    except ConfigEntryError:
+        raise
+    except Exception as err:
+        raise ConfigEntryNotReady("Sidecar update control unavailable") from err
+    runtime = hass.data.setdefault(DOMAIN, {})
+    feed = runtime.get("_sidecar_release_feed")
+    if feed is None:
+        feed = SidecarReleaseFeed(hass)
+        runtime["_sidecar_release_feed"] = feed
+    runtime[entry.entry_id] = {"client": client, "feed": feed, "server_type": "SIDECAR"}
+    await hass.config_entries.async_forward_entry_setups(entry, [Platform.UPDATE])
     return True
 
 
@@ -412,8 +454,13 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             unload_ok = await hass.config_entries.async_unload_platforms(
                 entry, [Platform.SENSOR]
             )
+        elif entry.data.get(CONF_PLATFORM_TYPE) == "SIDECAR":
+            unload_ok = await hass.config_entries.async_unload_platforms(
+                entry, [Platform.UPDATE]
+            )
         else:
-            unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+            platforms = PLATFORMS + ([Platform.UPDATE] if entry.data.get(CONF_PLATFORM_TYPE) == "PVE" else [])
+            unload_ok = await hass.config_entries.async_unload_platforms(entry, platforms)
 
     finally:
         if runtime is not None:

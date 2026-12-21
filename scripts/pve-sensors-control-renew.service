@@ -1,0 +1,15 @@
+[Unit]
+Description=Renew Proxmox Sensors Sidecar control certificate
+After=pve-sensors-control.service
+Requires=pve-sensors-control.service
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/bin/python3 /usr/local/sbin/pve-sensors-control-renew.py
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/etc/proxmox-sensors-control /etc/proxmox-sensors-control-ca
+UMask=0077

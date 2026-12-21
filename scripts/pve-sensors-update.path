@@ -1,0 +1,11 @@
+[Unit]
+Description=Watch authenticated Sidecar update requests
+After=pve-sensors-control.service
+Requires=pve-sensors-control.service
+
+[Path]
+PathExists=/run/pve-sensors-update/request
+Unit=pve-sensors-update.service
+
+[Install]
+WantedBy=multi-user.target

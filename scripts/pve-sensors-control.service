@@ -1,0 +1,24 @@
+[Unit]
+Description=Proxmox Sensors Sidecar update control
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pve-sensors-control
+Group=pve-sensors-control
+ExecStart=/usr/bin/python3 /usr/local/sbin/pve-sensors-control.py
+Restart=on-failure
+RestartSec=5s
+RuntimeDirectory=pve-sensors-update
+RuntimeDirectoryMode=0700
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/run/pve-sensors-update /etc/proxmox-sensors-control
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

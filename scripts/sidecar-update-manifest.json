@@ -1,0 +1,6 @@
+{
+  "schema_version": 1,
+  "version": "1.1.1",
+  "artifact_url": "https://raw.githubusercontent.com/Javisen/proxmox_sensors/710b3bc81bbbe91f8455a8c641dc520c01881735/scripts/pve-sensors-api.py",
+  "sha256": "e8be06b891d81b07cea0731b13502a92db5c53f278c53edb67ef7f65e4323949"
+}

@@ -229,6 +229,8 @@ class ProxmoxConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         errors = {}
         if user_input is not None:
+            if user_input.get(CONF_PLATFORM_TYPE) == "SIDECAR":
+                return self.async_abort(reason="sidecar_use_node_options")
             error = _config_host_error(
                 user_input.get(CONF_HOST), user_input.get(CONF_PLATFORM_TYPE)
             )
@@ -250,6 +252,12 @@ class ProxmoxConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             ),
             errors=errors,
         )
+
+    async def async_step_sidecar_control(self, user_input=None) -> FlowResult:
+        return self.async_abort(reason="sidecar_use_node_options")
+
+    async def async_step_import(self, user_input=None) -> FlowResult:
+        return self.async_abort(reason="sidecar_use_node_options")
 
     async def _server_type_labels(self):
         language = (getattr(self, "context", None) or {}).get("language") or getattr(

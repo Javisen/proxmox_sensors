@@ -488,7 +488,10 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(payload.encode())
 
     def do_GET(self):
-        if not self._client_is_allowed():
+        if not self._client_is_allowed() and not (
+            self.path == "/health?compat=1"
+            and self.client_address[0] in ("127.0.0.1", "::1")
+        ):
             self._send_forbidden()
             return
         if self.path == "/sensors":

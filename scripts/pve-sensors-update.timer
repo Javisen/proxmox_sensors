@@ -1,0 +1,11 @@
+[Unit]
+Description=Optional verified Sidecar update check
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=4h
+Persistent=true
+Unit=pve-sensors-update.service
+
+[Install]
+WantedBy=timers.target
